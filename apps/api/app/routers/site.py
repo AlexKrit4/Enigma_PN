@@ -22,6 +22,8 @@ from app.models.entities import (
     Subscription,
     SubscriptionDevice,
     SubscriptionStatus,
+    SupportMessage,
+    SupportThread,
     User,
 )
 from app.schemas import (
@@ -30,6 +32,7 @@ from app.schemas import (
     SiteOrderIn,
     SiteRegisterIn,
     SiteResendIn,
+    SiteSupportMessageIn,
     SiteVerifyIn,
 )
 from app.services.provisioning import (
@@ -651,3 +654,175 @@ async def site_admin_payments(
             }
         )
     return payload
+
+
+# ── Support chat (site users ↔ admin) ────────────────────────────────────────
+
+
+def _msg_payload(m: SupportMessage) -> dict:
+    return {
+        "id": str(m.id),
+        "sender": m.sender,
+        "text": m.text,
+        "created_at": m.created_at.isoformat() if m.created_at else None,
+    }
+
+
+async def _get_or_create_thread(db: AsyncSession, user: User) -> SupportThread:
+    result = await db.execute(select(SupportThread).where(SupportThread.user_id == user.id))
+    thread = result.scalar_one_or_none()
+    if not thread:
+        thread = SupportThread(user_id=user.id)
+        db.add(thread)
+        await db.flush()
+    return thread
+
+
+@router.get("/support/thread")
+async def site_support_thread(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    result = await db.execute(select(SupportThread).where(SupportThread.user_id == user.id))
+    thread = result.scalar_one_or_none()
+    if not thread:
+        return {"thread_id": None, "unread": 0, "messages": []}
+    if thread.user_unread:
+        thread.user_unread = 0
+        await db.commit()
+        await db.refresh(thread)
+    msgs = await db.execute(
+        select(SupportMessage)
+        .where(SupportMessage.thread_id == thread.id)
+        .order_by(SupportMessage.created_at)
+        .limit(500)
+    )
+    return {
+        "thread_id": str(thread.id),
+        "unread": 0,
+        "messages": [_msg_payload(m) for m in msgs.scalars()],
+    }
+
+
+@router.get("/support/unread")
+async def site_support_unread(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    result = await db.execute(
+        select(SupportThread.user_unread).where(SupportThread.user_id == user.id)
+    )
+    return {"unread": result.scalar_one_or_none() or 0}
+
+
+@router.post("/support/messages")
+async def site_support_send(
+    body: SiteSupportMessageIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    thread = await _get_or_create_thread(db, user)
+    msg = SupportMessage(thread_id=thread.id, sender="user", text=body.text.strip())
+    db.add(msg)
+    thread.admin_unread = (thread.admin_unread or 0) + 1
+    await db.commit()
+    await db.refresh(msg)
+    return {"thread_id": str(thread.id), "message": _msg_payload(msg)}
+
+
+@router.get("/admin/support/threads")
+async def site_admin_support_threads(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    result = await db.execute(
+        select(SupportThread, User.email)
+        .join(User, SupportThread.user_id == User.id)
+        .order_by(SupportThread.updated_at.desc())
+        .limit(200)
+    )
+    rows = result.all()
+    thread_ids = [t.id for t, _ in rows]
+    last_msgs: dict[UUID, SupportMessage] = {}
+    if thread_ids:
+        for mid, tid, sender, text, created in await db.execute(
+            select(
+                SupportMessage.id,
+                SupportMessage.thread_id,
+                SupportMessage.sender,
+                SupportMessage.text,
+                SupportMessage.created_at,
+            )
+            .where(SupportMessage.thread_id.in_(thread_ids))
+            .order_by(SupportMessage.created_at.desc())
+        ):
+            if tid not in last_msgs:
+                last_msgs[tid] = SupportMessage(
+                    id=mid, thread_id=tid, sender=sender, text=text, created_at=created
+                )
+    payload = []
+    for thread, email in rows:
+        last = last_msgs.get(thread.id)
+        payload.append(
+            {
+                "id": str(thread.id),
+                "email": email,
+                "unread": thread.admin_unread or 0,
+                "updated_at": thread.updated_at.isoformat() if thread.updated_at else None,
+                "last_message": (
+                    {
+                        "sender": last.sender,
+                        "text": last.text[:120],
+                        "created_at": last.created_at.isoformat() if last.created_at else None,
+                    }
+                    if last
+                    else None
+                ),
+            }
+        )
+    return payload
+
+
+@router.get("/admin/support/threads/{thread_id}")
+async def site_admin_support_thread(
+    thread_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    thread = await db.get(SupportThread, thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Диалог не найден")
+    user = await db.get(User, thread.user_id)
+    if thread.admin_unread:
+        thread.admin_unread = 0
+        await db.commit()
+        await db.refresh(thread)
+    msgs = await db.execute(
+        select(SupportMessage)
+        .where(SupportMessage.thread_id == thread.id)
+        .order_by(SupportMessage.created_at)
+        .limit(1000)
+    )
+    return {
+        "thread_id": str(thread.id),
+        "email": user.email if user else None,
+        "messages": [_msg_payload(m) for m in msgs.scalars()],
+    }
+
+
+@router.post("/admin/support/threads/{thread_id}/reply")
+async def site_admin_support_reply(
+    thread_id: UUID,
+    body: SiteSupportMessageIn,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    thread = await db.get(SupportThread, thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Диалог не найден")
+    msg = SupportMessage(thread_id=thread.id, sender="admin", text=body.text.strip())
+    db.add(msg)
+    thread.user_unread = (thread.user_unread or 0) + 1
+    await db.commit()
+    await db.refresh(msg)
+    return {"message": _msg_payload(msg)}

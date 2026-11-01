@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Check, TelegramLogo, X } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, PaperPlaneRight, TelegramLogo, X } from "@phosphor-icons/react";
 import {
   formatDate,
   formatRub,
@@ -11,6 +11,8 @@ import {
   siteApi,
   type AdminOverview,
   type AdminPayment,
+  type AdminThread,
+  type AdminThreadView,
   type AdminUser,
 } from "@/lib/siteApi";
 
@@ -20,12 +22,27 @@ function subStatusLabel(status: string): string {
   return status;
 }
 
+function fmtTime(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const today = new Date();
+  return d.toDateString() === today.toDateString()
+    ? d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) +
+        " " +
+        d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
 export default function AdminPanel() {
   const router = useRouter();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
   const [pending, setPending] = useState<AdminPayment[]>([]);
+  const [threads, setThreads] = useState<AdminThread[]>([]);
+  const [threadView, setThreadView] = useState<AdminThreadView | null>(null);
+  const [reply, setReply] = useState("");
+  const [replyBusy, setReplyBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [denied, setDenied] = useState(false);
 
@@ -36,16 +53,18 @@ export default function AdminPanel() {
     }
     (async () => {
       try {
-        const [o, u, p, pend] = await Promise.all([
+        const [o, u, p, pend, t] = await Promise.all([
           siteApi.adminOverview(),
           siteApi.adminUsers(),
           siteApi.adminPayments("paid"),
           siteApi.adminPayments("pending"),
+          siteApi.adminThreads(),
         ]);
         setOverview(o);
         setUsers(u);
         setPayments(p);
         setPending(pend);
+        setThreads(t);
       } catch (e) {
         const status = e instanceof Error && "status" in e ? (e as { status: number }).status : 0;
         if (status === 401) {
@@ -60,6 +79,52 @@ export default function AdminPanel() {
       }
     })();
   }, [router]);
+
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const refreshThreads = useCallback(async () => {
+    try {
+      setThreads(await siteApi.adminThreads());
+    } catch {
+      /* тихо */
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = setInterval(refreshThreads, 15000);
+    return () => clearInterval(id);
+  }, [refreshThreads]);
+
+  const openThread = useCallback(async (id: string) => {
+    try {
+      const view = await siteApi.adminThread(id);
+      setThreadView(view);
+      setThreads((ts) => ts.map((t) => (t.id === id ? { ...t, unread: 0 } : t)));
+      requestAnimationFrame(() => {
+        listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+      });
+    } catch {
+      /* тихо */
+    }
+  }, []);
+
+  async function sendReply() {
+    const value = reply.trim();
+    if (!value || replyBusy || !threadView) return;
+    setReplyBusy(true);
+    try {
+      const r = await siteApi.adminReply(threadView.thread_id, value);
+      setThreadView((tv) => (tv ? { ...tv, messages: [...tv.messages, r.message] } : tv));
+      setReply("");
+      requestAnimationFrame(() => {
+        listRef.current?.scrollTo({ top: listRef.current.scrollHeight });
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось отправить ответ.");
+    } finally {
+      setReplyBusy(false);
+    }
+  }
 
   const chart = useMemo(() => {
     if (!overview) return [];
@@ -268,6 +333,85 @@ export default function AdminPanel() {
               </li>
             ))}
           </ul>
+        )}
+      </section>
+
+      <section className="site-panel">
+        <h2>Чаты поддержки {threads.some((t) => t.unread > 0) && `· непрочитанных: ${threads.reduce((s, t) => s + t.unread, 0)}`}</h2>
+        {threads.length === 0 ? (
+          <p className="site-panel-description">Обращений пока не было.</p>
+        ) : (
+          <div className="admin-chats">
+            <div className="admin-thread-list">
+              {threads.map((t) => (
+                <button
+                  type="button"
+                  key={t.id}
+                  className={`admin-thread-item${threadView?.thread_id === t.id ? " is-active" : ""}`}
+                  onClick={() => openThread(t.id)}
+                >
+                  <span className="t-email">
+                    {t.email || "пользователь"}
+                    {t.unread > 0 && <span className="t-unread">{t.unread}</span>}
+                  </span>
+                  {t.last_message && (
+                    <span className="t-preview">
+                      {t.last_message.sender === "admin" ? "вы: " : ""}
+                      {t.last_message.text}
+                    </span>
+                  )}
+                  <span className="t-time">{formatDate(t.updated_at)}</span>
+                </button>
+              ))}
+            </div>
+            <div className="admin-thread-view">
+              {threadView ? (
+                <>
+                  <div className="admin-thread-head">
+                    Диалог с <strong>{threadView.email || "пользователем"}</strong>
+                  </div>
+                  <div className="chat-messages" ref={listRef}>
+                    {threadView.messages.length === 0 ? (
+                      <p className="chat-empty">Сообщений нет.</p>
+                    ) : (
+                      threadView.messages.map((m) => (
+                        <div key={m.id} className={`chat-msg chat-msg--${m.sender === "admin" ? "user" : "admin"}`}>
+                          <div className="chat-bubble">{m.text}</div>
+                          <small>{fmtTime(m.created_at)}</small>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <footer className="chat-input-row">
+                    <input
+                      type="text"
+                      value={reply}
+                      maxLength={2000}
+                      placeholder="Ответ пользователю…"
+                      onChange={(e) => setReply(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          sendReply();
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="chat-send"
+                      onClick={sendReply}
+                      disabled={replyBusy || !reply.trim()}
+                      aria-label="Отправить"
+                    >
+                      <PaperPlaneRight size={18} aria-hidden />
+                    </button>
+                  </footer>
+                </>
+              ) : (
+                <p className="chat-empty">Выберите диалог слева.</p>
+              )}
+            </div>
+          </div>
         )}
       </section>
 

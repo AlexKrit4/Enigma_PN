@@ -225,3 +225,7 @@ class SiteVerifyIn(BaseModel):
 
 class SiteResendIn(BaseModel):
     email: EmailStr
+
+
+class SiteSupportMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)

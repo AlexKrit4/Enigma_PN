@@ -98,6 +98,33 @@ export type AdminPayment = {
 export type Session = { access_token: string; user: Me };
 export type RegisterResult = { status: "pending_verification" | string; email: string };
 
+export type SupportMsg = {
+  id: string;
+  sender: "user" | "admin" | string;
+  text: string;
+  created_at?: string | null;
+};
+
+export type SupportThreadView = {
+  thread_id: string | null;
+  unread: number;
+  messages: SupportMsg[];
+};
+
+export type AdminThread = {
+  id: string;
+  email: string | null;
+  unread: number;
+  updated_at?: string | null;
+  last_message: { sender: string; text: string; created_at?: string | null } | null;
+};
+
+export type AdminThreadView = {
+  thread_id: string;
+  email: string | null;
+  messages: SupportMsg[];
+};
+
 export type Pricing = {
   plan_name: string;
   base_devices: number;
@@ -214,6 +241,20 @@ export const siteApi = {
   adminUsers: () => request<AdminUser[]>("/api/v1/site/admin/users"),
   adminPayments: (status: "paid" | "pending" | "failed" = "paid") =>
     request<AdminPayment[]>(`/api/v1/site/admin/payments?status=${status}`),
+  supportThread: () => request<SupportThreadView>("/api/v1/site/support/thread"),
+  supportUnread: () => request<{ unread: number }>("/api/v1/site/support/unread"),
+  supportSend: (text: string) =>
+    request<{ thread_id: string; message: SupportMsg }>("/api/v1/site/support/messages", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  adminThreads: () => request<AdminThread[]>("/api/v1/site/admin/support/threads"),
+  adminThread: (id: string) => request<AdminThreadView>(`/api/v1/site/admin/support/threads/${id}`),
+  adminReply: (id: string, text: string) =>
+    request<{ message: SupportMsg }>(`/api/v1/site/admin/support/threads/${id}/reply`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
 };
 
 export function formatRub(value: number | string): string {

@@ -239,7 +239,10 @@ export default function Cabinet() {
             <Headset size={28} aria-hidden />
             <h2 className="form-submit">Поможем подключиться.</h2>
             <p className="site-panel-description">Если что-то не получается — начните с инструкции или напишите нам.</p>
-            <Link href="/setup" className="site-btn site-btn--small form-submit">Открыть инструкцию <ArrowUpRight size={16} aria-hidden /></Link>
+            <div className="button-row">
+              <Link href="/setup" className="site-btn site-btn--small form-submit">Открыть инструкцию <ArrowUpRight size={16} aria-hidden /></Link>
+              <button type="button" className="site-btn site-btn--outline site-btn--small" onClick={() => window.dispatchEvent(new Event("enigma-open-chat"))}>Написать нам</button>
+            </div>
           </section>
         </div>
       </div>

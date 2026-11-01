@@ -9,6 +9,8 @@ from app.models.entities import (
     ProxyAccess,
     Subscription,
     SubscriptionDevice,
+    SupportMessage,
+    SupportThread,
     User,
     VpnNode,
 )
@@ -26,4 +28,6 @@ __all__ = [
     "PromoRedemption",
     "ProxyAccess",
     "CasinoSpin",
+    "SupportThread",
+    "SupportMessage",
 ]

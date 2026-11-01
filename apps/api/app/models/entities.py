@@ -241,6 +241,43 @@ class ProxyAccess(Base):
     user: Mapped[User] = relationship(back_populates="proxy_access")
 
 
+class SupportThread(Base):
+    """Per-site-user support dialog with admin."""
+
+    __tablename__ = "support_threads"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), unique=True, index=True
+    )
+    admin_unread: Mapped[int] = mapped_column(Integer, default=0)
+    user_unread: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    user: Mapped[User] = relationship()
+    messages: Mapped[list[SupportMessage]] = relationship(
+        back_populates="thread", order_by="SupportMessage.created_at"
+    )
+
+
+class SupportMessage(Base):
+    __tablename__ = "support_messages"
+    __table_args__ = (Index("ix_support_messages_thread_created", "thread_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("support_threads.id"), index=True
+    )
+    sender: Mapped[str] = mapped_column(String(8))  # "user" | "admin"
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    thread: Mapped[SupportThread] = relationship(back_populates="messages")
+
+
 class CasinoSpin(Base):
     """Ledger of Mini App slot spins paid in subscription days."""
 

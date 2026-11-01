@@ -13,6 +13,7 @@ import "@fontsource/ibm-plex-mono/latin-400.css";
 import "./site.css";
 import Header from "./Header";
 import Footer from "./Footer";
+import SupportChat from "./SupportChat";
 
 export default function SiteShell({ children }: { children: React.ReactNode }) {
   return (
@@ -21,6 +22,7 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
       <Header />
       {children}
       <Footer />
+      <SupportChat />
     </div>
   );
 }

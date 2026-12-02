@@ -93,7 +93,7 @@ from app.services.site_pricing import (
     quote_subscription,
     to_money,
 )
-from app.services.emailer import send_verification_code
+from app.services.emailer import send_bonus_email, send_verification_code
 from app.services.yoomoney import YooMoneyProvider
 
 log = structlog.get_logger(__name__)
@@ -1594,6 +1594,7 @@ async def site_admin_bonus_create(
     body: dict = Body(...),
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> dict:
     email = str(body.get("email") or "").strip().lower()
     try:
@@ -1621,7 +1622,10 @@ async def site_admin_bonus_create(
     )
     await db.commit()
     row = (await db.execute(text(_BONUS_SELECT + "WHERE b.code = :c"), {"c": code})).first()
-    return _bonus_payload(row)
+    sent = await send_bonus_email(
+        user.email, days, f"https://{settings.web_domain}/bonus/{code}", settings
+    )
+    return {**_bonus_payload(row), "email_sent": sent}
 
 
 @router.delete("/admin/bonuses/{bonus_id}")

@@ -84,6 +84,7 @@ export default function AdminPanel() {
   const [bonusForm, setBonusForm] = useState({ email: "", days: "7" });
   const [bonusBusy, setBonusBusy] = useState(false);
   const [bonusCreated, setBonusCreated] = useState<string | null>(null);
+  const [bonusMail, setBonusMail] = useState<string | null>(null);
   const [bonusCopied, setBonusCopied] = useState<string | null>(null);
 
   const bonusUrl = (code: string) =>
@@ -110,6 +111,11 @@ export default function AdminPanel() {
     try {
       const b = await siteApi.adminBonusCreate({ email: bonusForm.email.trim(), days: Number(bonusForm.days) });
       setBonusCreated(bonusUrl(b.code));
+      setBonusMail(
+        b.email_sent
+          ? `Письмо с подарком отправлено на ${b.email}`
+          : "Письмо не отправилось — скопируйте ссылку и отправьте вручную"
+      );
       setBonusForm((f) => ({ ...f, email: "" }));
       await loadBonuses();
     } catch (e) {
@@ -597,6 +603,7 @@ export default function AdminPanel() {
                 <button className="admin-chip" onClick={() => copyBonus(bonusCreated)}>
                   {bonusCopied === bonusCreated ? "Скопировано" : "Копировать"}
                 </button>
+                {bonusMail && <span style={{ flexBasis: "100%" }}>{bonusMail}</span>}
               </div>
             )}
             {bonuses === null ? (

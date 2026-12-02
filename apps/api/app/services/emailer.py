@@ -24,7 +24,9 @@ def _is_resend(settings: Settings) -> bool:
     return settings.smtp_host.rstrip(".").lower() == "smtp.resend.com"
 
 
-async def _send_resend(settings: Settings, to_addr: str, subject: str, body: str) -> None:
+async def _send_resend(
+    settings: Settings, to_addr: str, subject: str, body: str, html: str | None = None, reply_to: str | None = None
+) -> None:
     """Resend HTTPS API — используется, когда провайдер блокирует исходящие SMTP-порты."""
     async with httpx.AsyncClient(timeout=20) as client:
         resp = await client.post(
@@ -35,17 +37,25 @@ async def _send_resend(settings: Settings, to_addr: str, subject: str, body: str
                 "to": [to_addr],
                 "subject": subject,
                 "text": body,
+                **({"html": html} if html else {}),
+                **({"reply_to": reply_to} if reply_to else {}),
             },
         )
         resp.raise_for_status()
 
 
-def _send_smtp(settings: Settings, to_addr: str, subject: str, body: str) -> None:
+def _send_smtp(
+    settings: Settings, to_addr: str, subject: str, body: str, html: str | None = None, reply_to: str | None = None
+) -> None:
     msg = EmailMessage()
     msg["From"] = settings.smtp_from or settings.smtp_user
     msg["To"] = to_addr
     msg["Subject"] = subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
 
     if settings.smtp_starttls or settings.smtp_port == 587:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20) as smtp:
@@ -85,3 +95,78 @@ async def send_verification_code(email: str, code: str, settings: Settings | Non
     except Exception as exc:
         log.error("verification_email_failed", email=email, error=str(exc))
         raise
+
+
+SUPPORT_EMAIL = "support.enigmapn@gmail.com"
+
+
+def _days_phrase(days: int) -> str:
+    n = abs(days) % 100
+    if 11 <= n <= 14 or n % 10 in (0, 5, 6, 7, 8, 9):
+        return f"{days} дополнительных дней"
+    if n % 10 == 1:
+        return f"{days} дополнительный день"
+    return f"{days} дополнительных дня"
+
+
+def _bonus_email(days: int, url: str, site_url: str, site_host: str) -> tuple[str, str]:
+    phrase = _days_phrase(days)
+    text = (
+        "Здравствуйте!\n\n"
+        "У нас для вас приятная новость!\n\n"
+        "Мы ценим, что вы выбираете Enigma-pn, и хотим сделать ваше использование сервиса ещё приятнее.\n\n"
+        "В знак благодарности мы подготовили для вас небольшой подарок:\n\n"
+        f"+{phrase} VPN-подписки!\n\n"
+        "Хотите получить подарок? Всё просто! Нажмите на ссылку ниже, чтобы перейти на страницу активации "
+        f"и получить {phrase.split(' ', 1)[0]} {phrase.split(' ', 1)[1]} подписки Enigma-pn.\n\n"
+        "Не упустите возможность продлить использование VPN и получить ещё больше свободы в интернете!\n\n"
+        f"{url}\n\n"
+        "Спасибо, что остаётесь с Enigma-pn!\n\n"
+        "С заботой о вас,\n"
+        "Команда Enigma-pn\n\n"
+        f"{site_host}\n"
+    )
+    p = 'style="margin:0 0 16px;font-size:16px;line-height:1.55;color:#252622"'
+    html = f"""<!doctype html>
+<html lang="ru"><body style="margin:0;padding:0;background:#f4f2ec">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f2ec;padding:32px 12px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e0d6;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:32px 32px 8px">
+<p {p}>Здравствуйте!</p>
+<p {p}>У нас для вас приятная новость!</p>
+<p {p}>Мы ценим, что вы выбираете Enigma-pn, и хотим сделать ваше использование сервиса ещё приятнее.</p>
+<p {p}>В знак благодарности мы подготовили для вас небольшой подарок:</p>
+<p style="margin:0 0 20px;font-size:22px;font-weight:bold;color:#252622">+{phrase} VPN-подписки!</p>
+<p {p}>Хотите получить подарок? Всё просто! Нажмите на кнопку ниже, чтобы перейти на страницу активации и получить {phrase} подписки Enigma-pn.</p>
+<p {p}>Не упустите возможность продлить использование VPN и получить ещё больше свободы в интернете!</p>
+<p style="margin:8px 0 24px"><a href="{url}" style="display:inline-block;background:#252622;color:#ffffff;text-decoration:none;padding:14px 28px;font-size:16px;font-weight:bold">Получить подарок</a></p>
+<p style="margin:0 0 24px;font-size:13px;color:#6b6a63;word-break:break-all">Или откройте ссылку: <a href="{url}" style="color:#252622">{url}</a></p>
+<p {p}>Спасибо, что остаётесь с Enigma-pn!</p>
+<p {p}>С заботой о вас,<br>Команда Enigma-pn</p>
+</td></tr>
+<tr><td style="padding:16px 32px 28px;border-top:1px solid #e3e0d6;font-size:13px;color:#6b6a63">
+<a href="{site_url}" style="color:#252622">{site_host}</a>
+</td></tr>
+</table></td></tr></table></body></html>"""
+    return text, html
+
+
+async def send_bonus_email(email: str, days: int, url: str, settings: Settings | None = None) -> bool:
+    settings = settings or get_settings()
+    if not smtp_configured(settings):
+        log.warning("smtp_not_configured_bonus_email", email=email)
+        return False
+    site_host = settings.web_domain
+    text, html = _bonus_email(days, url, f"https://{site_host}/", site_host)
+    subject = f"Подарок от Enigma-pn: +{_days_phrase(days)} VPN"
+    try:
+        if _is_resend(settings):
+            await _send_resend(settings, email, subject, text, html, SUPPORT_EMAIL)
+        else:
+            await asyncio.to_thread(_send_smtp, settings, email, subject, text, html, SUPPORT_EMAIL)
+    except Exception as exc:
+        log.error("bonus_email_failed", email=email, error=str(exc))
+        return False
+    log.info("bonus_email_sent", email=email)
+    return True

@@ -211,6 +211,7 @@ export type AdminBonus = {
   email: string | null;
   created_at: string | null;
   redeemed_at: string | null;
+  email_sent?: boolean;
 };
 
 export type AdminPromo = {

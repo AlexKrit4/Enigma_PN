@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
+import ipaddress
 from math import ceil
 import secrets
 from uuid import UUID, uuid4
@@ -234,11 +235,14 @@ async def site_quote(body: SiteOrderIn) -> dict:
 
 
 def _client_ip(request: Request) -> str | None:
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        first = xff.split(",")[0].strip()
-        if first:
-            return first[:45]
+    """Rightmost public address in X-Forwarded-For: entries left of it are client-supplied."""
+    xff = request.headers.get("x-forwarded-for") or ""
+    for part in reversed([p.strip() for p in xff.split(",")]):
+        try:
+            if ipaddress.ip_address(part).is_global:
+                return part[:45]
+        except ValueError:
+            continue
     return request.client.host[:45] if request.client else None
 
 

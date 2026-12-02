@@ -114,6 +114,15 @@ def _verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
+BLOCKED_DETAIL = "Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com"
+
+
+async def get_site_user(user: User = Depends(get_current_user)) -> User:
+    if getattr(user, "is_blocked", False):
+        raise HTTPException(status_code=403, detail=BLOCKED_DETAIL)
+    return user
+
+
 CODE_TTL = 600
 CODE_MAX_TRIES = 10
 RESEND_COOLDOWN = 60
@@ -365,7 +374,7 @@ async def site_login(
 
 @router.get("/me")
 async def site_me(
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -382,7 +391,7 @@ async def site_logout() -> dict:
 @router.post("/promo/check")
 async def site_promo_check(
     body: SitePromoCheckIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Validate a checkout promo and tell the user what it does."""
@@ -401,7 +410,7 @@ async def site_promo_check(
 
 @router.get("/referrals")
 async def site_referrals(
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -418,7 +427,7 @@ async def site_referrals(
 @router.post("/orders")
 async def site_create_order(
     body: SiteOrderIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -506,7 +515,7 @@ async def site_create_order(
 @router.post("/orders/proxy")
 async def site_create_proxy_order(
     body: SiteProxyOrderIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -533,7 +542,7 @@ async def site_create_proxy_order(
 @router.post("/orders/devices/quote")
 async def site_devices_quote(
     body: SiteDevicesOrderIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     sub = await get_active_subscription(db, user.id)
@@ -548,7 +557,7 @@ async def site_devices_quote(
 @router.post("/orders/devices")
 async def site_create_devices_order(
     body: SiteDevicesOrderIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -579,7 +588,7 @@ async def site_create_devices_order(
 
 @router.get("/orders")
 async def site_orders(
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> list[dict]:
@@ -605,7 +614,7 @@ async def site_orders(
 @router.get("/orders/{order_id}")
 async def site_order_status(
     order_id: UUID,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
@@ -1395,7 +1404,7 @@ async def _get_or_create_thread(db: AsyncSession, user: User, create: bool) -> S
 
 @router.get("/support/thread")
 async def site_support_thread(
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     thread = await _get_or_create_thread(db, user, False)
@@ -1420,7 +1429,7 @@ async def site_support_thread(
 
 @router.get("/support/unread")
 async def site_support_unread(
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     thread = await _get_or_create_thread(db, user, False)
@@ -1430,7 +1439,7 @@ async def site_support_unread(
 @router.post("/support/messages")
 async def site_support_send(
     body: SiteSupportMessageIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     text = body.text.strip()
@@ -1616,7 +1625,7 @@ def _valid_bonus_code(code: str) -> bool:
 @router.get("/bonus/{code}")
 async def site_bonus_info(
     code: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     if getattr(user, "is_blocked", False):
@@ -1636,7 +1645,7 @@ async def site_bonus_info(
 @router.post("/bonus/{code}/redeem")
 async def site_bonus_redeem(
     code: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_site_user),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:

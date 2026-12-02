@@ -360,6 +360,15 @@ function humanizeValidation(item: { loc?: unknown[]; msg?: string }): string {
   return "Проверьте правильность заполнения формы.";
 }
 
+export type VipRank = { index: number; name: string; threshold_bytes: number; gift_days: number; reached?: boolean };
+export type VipStatus = { traffic_bytes: number; rank: VipRank | null; next_rank: VipRank | null; ranks: VipRank[] };
+
+export function formatTraffic(bytes: number): string {
+  const tb = bytes / 1024 ** 4;
+  if (tb >= 1) return `${Number.isInteger(tb) ? tb : tb.toFixed(2)} ТБ`;
+  return formatGbBytes(bytes);
+}
+
 export const siteApi = {
   pricing: () => request<Pricing>("/api/v1/site/pricing", {}, false),
   quote: (months: number, extra_devices: number) =>
@@ -376,6 +385,7 @@ export const siteApi = {
   createOrder: (months: number, extra_devices: number, promo?: string, use_balance?: boolean) =>
     request<Order>("/api/v1/site/orders", { method: "POST", body: JSON.stringify({ months, extra_devices, promo: promo || undefined, use_balance: !!use_balance }) }),
   referrals: () => request<Referrals>("/api/v1/site/referrals"),
+  vip: () => request<VipStatus>("/api/v1/site/vip"),
   promoCheck: (code: string) =>
     request<PromoInfo>("/api/v1/site/promo/check", { method: "POST", body: JSON.stringify({ code }) }),
   devicesQuote: (extra_devices: number) =>

@@ -73,6 +73,9 @@ class User(Base):
     registration_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     last_seen_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
     is_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
+    vip_traffic_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0", default=0)
+    vip_rank: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0", default=0)
+    vip_initialized: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     subscriptions: Mapped[list[Subscription]] = relationship(back_populates="user")

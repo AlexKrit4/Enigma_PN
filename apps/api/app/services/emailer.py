@@ -170,3 +170,65 @@ async def send_bonus_email(email: str, days: int, url: str, settings: Settings |
         return False
     log.info("bonus_email_sent", email=email)
     return True
+
+
+def _rank_email(rank_name: str, days: int, url: str, site_url: str, site_host: str) -> tuple[str, str]:
+    phrase = _days_phrase(days)
+    text = (
+        "Здравствуйте!\n\n"
+        f"Поздравляем, вы поднялись на новый VIP-уровень — {rank_name}!\n\n"
+        "Вы так много пользуетесь Enigma-pn, что мы не могли это не отметить.\n\n"
+        "В знак благодарности мы подготовили для вас подарок:\n\n"
+        f"+{phrase} VPN-подписки!\n\n"
+        "Хотите получить подарок? Всё просто! Нажмите на ссылку ниже, чтобы перейти на страницу активации "
+        f"и получить {phrase} подписки Enigma-pn.\n\n"
+        f"{url}\n\n"
+        "Спасибо, что остаётесь с Enigma-pn!\n\n"
+        "С заботой о вас,\n"
+        "Команда Enigma-pn\n\n"
+        f"{site_host}\n"
+    )
+    p = 'style="margin:0 0 16px;font-size:16px;line-height:1.55;color:#252622"'
+    html = f"""<!doctype html>
+<html lang="ru"><body style="margin:0;padding:0;background:#f4f2ec">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f2ec;padding:32px 12px">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e3e0d6;font-family:Arial,Helvetica,sans-serif">
+<tr><td style="padding:32px 32px 8px">
+<p style="margin:0 0 16px;font-size:40px;line-height:1">&#11088;</p>
+<p {p}>Здравствуйте!</p>
+<p style="margin:0 0 16px;font-size:20px;font-weight:bold;color:#252622">Поздравляем, вы поднялись на новый VIP-уровень — {rank_name}!</p>
+<p {p}>Вы так много пользуетесь Enigma-pn, что мы не могли это не отметить.</p>
+<p {p}>В знак благодарности мы подготовили для вас подарок:</p>
+<p style="margin:0 0 20px;font-size:22px;font-weight:bold;color:#252622">+{phrase} VPN-подписки!</p>
+<p {p}>Хотите получить подарок? Всё просто! Нажмите на кнопку ниже, чтобы перейти на страницу активации и получить {phrase} подписки Enigma-pn.</p>
+<p style="margin:8px 0 24px"><a href="{url}" style="display:inline-block;background:#252622;color:#ffffff;text-decoration:none;padding:14px 28px;font-size:16px;font-weight:bold">Получить подарок</a></p>
+<p style="margin:0 0 24px;font-size:13px;color:#6b6a63;word-break:break-all">Или откройте ссылку: <a href="{url}" style="color:#252622">{url}</a></p>
+<p {p}>Спасибо, что остаётесь с Enigma-pn!</p>
+<p {p}>С заботой о вас,<br>Команда Enigma-pn</p>
+</td></tr>
+<tr><td style="padding:16px 32px 28px;border-top:1px solid #e3e0d6;font-size:13px;color:#6b6a63">
+<a href="{site_url}" style="color:#252622">{site_host}</a>
+</td></tr>
+</table></td></tr></table></body></html>"""
+    return text, html
+
+
+async def send_rank_email(email: str, rank_name: str, days: int, url: str, settings: Settings | None = None) -> bool:
+    settings = settings or get_settings()
+    if not smtp_configured(settings):
+        log.warning("smtp_not_configured_rank_email", email=email)
+        return False
+    site_host = settings.web_domain
+    text, html = _rank_email(rank_name, days, url, f"https://{site_host}/", site_host)
+    subject = f"Новый VIP-уровень {rank_name}: подарок +{_days_phrase(days)} VPN"
+    try:
+        if _is_resend(settings):
+            await _send_resend(settings, email, subject, text, html, SUPPORT_EMAIL)
+        else:
+            await asyncio.to_thread(_send_smtp, settings, email, subject, text, html, SUPPORT_EMAIL)
+    except Exception as exc:
+        log.error("rank_email_failed", email=email, error=str(exc))
+        return False
+    log.info("rank_email_sent", email=email, rank=rank_name)
+    return True

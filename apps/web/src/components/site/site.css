@@ -562,3 +562,20 @@
 .website .bonus-close { position: absolute; top: 12px; right: 12px; background: none; border: 0; padding: 6px; cursor: pointer; color: var(--site-ink); }
 .website .bonus-spinner { width: 44px; height: 44px; border: 3px solid var(--site-line); border-top-color: var(--site-orange); border-radius: 50%; animation: bonus-spin .8s linear infinite; margin: 16px auto 4px; }
 @keyframes bonus-spin { to { transform: rotate(360deg); } }
+
+.vip-current { display: grid; gap: 16px; }
+.vip-current-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+.vip-current-head h2 { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; }
+.vip-traffic { text-align: right; }
+.vip-traffic strong { display: block; font-size: 22px; }
+.vip-bar { height: 12px; background: rgba(37, 38, 34, 0.08); border-radius: 999px; overflow: hidden; }
+.vip-bar-fill { height: 100%; background: #252622; border-radius: 999px; transition: width 0.4s ease; }
+.vip-bar-legend { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: #6b6a63; }
+.vip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.vip-list li { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid rgba(37, 38, 34, 0.1); border-radius: 12px; }
+.vip-list li.is-reached { background: rgba(37, 38, 34, 0.04); }
+.vip-list-mark { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 50%; border: 1px solid rgba(37, 38, 34, 0.2); font-size: 13px; font-weight: 600; }
+.vip-list li.is-reached .vip-list-mark { background: #252622; color: #fff; border-color: #252622; }
+.vip-list-info { flex: 1; display: grid; }
+.vip-list-info small { color: #6b6a63; }
+.vip-list-gift { display: flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }

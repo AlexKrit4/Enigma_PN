@@ -41,6 +41,7 @@ export default function Header() {
           <Link href="/setup">Как подключить</Link>
           <Link href="/#questions">Вопросы и ответы</Link>
           <Link href="/referrals">Реферальная система</Link>
+          {authed && <Link href="/vip">VIP</Link>}
         </nav>
         <div className="header-actions">
           {!authed && <Link href="/login" className="header-login">Войти</Link>}
@@ -69,6 +70,7 @@ export default function Header() {
                   <Link href="/setup" onClick={() => setMenuOpen(false)}>Как подключить</Link>
                   <Link href="/#questions" onClick={() => setMenuOpen(false)}>Вопросы и ответы</Link>
                   <Link href="/referrals" onClick={() => setMenuOpen(false)}>Реферальная система</Link>
+                  {authed && <Link href="/vip" onClick={() => setMenuOpen(false)}>VIP-уровни</Link>}
                   {authed && balance !== null && (
                     <Link href="/referrals" onClick={() => setMenuOpen(false)}>Баланс: {formatRub(balance)}</Link>
                   )}

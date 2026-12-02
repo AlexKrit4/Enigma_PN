@@ -94,6 +94,7 @@ from app.services.site_pricing import (
     to_money,
 )
 from app.services.emailer import send_bonus_email, send_verification_code
+from app.services.vip import vip_status_payload
 from app.services.yoomoney import YooMoneyProvider
 
 log = structlog.get_logger(__name__)
@@ -1578,6 +1579,11 @@ _BONUS_SELECT = (
     "SELECT b.id, b.code, b.days, b.created_at, b.redeemed_at, u.email "
     "FROM site_bonuses b JOIN users u ON u.id = b.user_id "
 )
+
+
+@router.get("/vip")
+async def site_vip(user: User = Depends(get_site_user)) -> dict:
+    return vip_status_payload(int(getattr(user, "vip_traffic_bytes", 0) or 0))
 
 
 @router.get("/admin/bonuses")

@@ -203,7 +203,10 @@ export default function AdminPanel() {
   const openThread = useCallback(async (id: string) => {
     try {
       const view = await siteApi.adminThread(id);
-      setThreadView(view);
+      setThreadView((prev) => {
+        if (prev?.thread_id !== view.thread_id) setReply("");
+        return view;
+      });
       setThreads((ts) => ts.map((t) => (t.id === id ? { ...t, unread: 0 } : t)));
       requestAnimationFrame(() => {
         listRef.current?.scrollTo({ top: listRef.current.scrollHeight });

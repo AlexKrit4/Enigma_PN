@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
@@ -125,6 +126,8 @@ async def get_site_user(user: User = Depends(get_current_user)) -> User:
 
 
 CODE_TTL = 600
+LOGIN_MAX_FAILS = 10
+LOGIN_FAIL_WINDOW = 900
 CODE_MAX_TRIES = 10
 RESEND_COOLDOWN = 60
 
@@ -356,8 +359,19 @@ async def site_login(
     email = body.email.strip().lower()
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
-    if not user or not user.password_hash or not _verify_password(body.password, user.password_hash):
+    redis = request.app.state.redis
+    fail_key = f"site_login_fail:{email}"
+    if int(await redis.get(fail_key) or 0) >= LOGIN_MAX_FAILS:
+        raise HTTPException(status_code=429, detail="Слишком много попыток входа. Попробуйте через 15 минут.")
+    ok = bool(user and user.password_hash) and await asyncio.to_thread(
+        _verify_password, body.password, user.password_hash
+    )
+    if not ok:
+        fails = await redis.incr(fail_key)
+        if fails == 1:
+            await redis.expire(fail_key, LOGIN_FAIL_WINDOW)
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
+    await redis.delete(fail_key)
     if getattr(user, "is_blocked", False):
         raise HTTPException(status_code=403, detail="Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com")
     if not user.email_verified:

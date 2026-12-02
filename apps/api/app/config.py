@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     mtproto_secret: str = ""  # ee + key + hex(MTPROTO_FAKE_TLS_DOMAIN)
     mtproto_fake_tls_domain: str = "www.google.com"
 
+    # Telegram WEB-proxy (Telemt behind nginx TLS on :443, tg.bigwinzone.ru).
+    # Per-user dd secrets are provisioned through the Telemt Control API
+    # (same docker network); telemt_api_url is its base URL.
+    webproxy_enabled: bool = False
+    webproxy_host: str = "tg.bigwinzone.ru"
+    webproxy_secret: str = ""
+    telemt_api_url: str = "http://telemt:9091"
+
     # Telegram Mini App + casino (subscription days, unlimited traffic only)
     miniapp_url: str = "https://bigwinzone.ru/app"
     casino_enabled: bool = True

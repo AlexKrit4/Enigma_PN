@@ -120,6 +120,42 @@ class MarzbanClient:
             )
             resp.raise_for_status()
 
+    async def reset_user_usage(self, username: str) -> bool:
+        """Reset used-traffic counter in Marzban (POST /api/user/{username}/reset)."""
+        if self.settings.marzban_mock:
+            entry = self._mock_store.get(username)
+            if entry:
+                entry["used_traffic"] = 0
+            return True
+
+        token = await self._login()
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{self.settings.marzban_url.rstrip('/')}/api/user/{username}/reset",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code == 404:
+                return False
+            resp.raise_for_status()
+            return True
+
+    async def delete_user(self, username: str) -> bool:
+        """Remove the user from Marzban entirely (DELETE /api/user/{username})."""
+        if self.settings.marzban_mock:
+            self._mock_store.pop(username, None)
+            return True
+
+        token = await self._login()
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.delete(
+                f"{self.settings.marzban_url.rstrip('/')}/api/user/{username}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code == 404:
+                return True
+            resp.raise_for_status()
+            return True
+
     async def get_user(self, username: str) -> dict[str, Any] | None:
         if self.settings.marzban_mock:
             entry = self._mock_store.get(username)

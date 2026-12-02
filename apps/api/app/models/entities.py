@@ -49,7 +49,7 @@ def _sub_token() -> str:
 
 
 def _referral_code() -> str:
-    return secrets.token_urlsafe(8)[:12]
+    return "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(6))
 
 
 class User(Base):
@@ -66,9 +66,13 @@ class User(Base):
         UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
     )
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    balance: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
     casino_bonus_pending: Mapped[bool] = mapped_column(Boolean, default=False)
     casino_god_mode_pending: Mapped[bool] = mapped_column(Boolean, default=False)
     casino_pending_bet_days: Mapped[int] = mapped_column(Integer, default=1)
+    registration_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    last_seen_ip: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    is_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false", default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     subscriptions: Mapped[list[Subscription]] = relationship(back_populates="user")
@@ -133,6 +137,11 @@ class Subscription(Base):
     traffic_used_gb: Mapped[Decimal] = mapped_column(Numeric(10, 3), default=Decimal("0"))
     device_limit: Mapped[int] = mapped_column(Integer, default=2)
     sub_token: Mapped[str] = mapped_column(String(64), default=_sub_token, index=True)
+    # Paid extra device slots live 30 days from purchase, then burn off.
+    extra_devices: Mapped[int] = mapped_column(Integer, default=0)
+    extra_devices_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     marzban_username: Mapped[str | None] = mapped_column(String(128), nullable=True)
     marzban_uuid: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -175,6 +184,10 @@ class PromoCode(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
     code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # grant = bot admin grant (days/traffic/devices); percent = checkout discount;
+    # days = bonus days added to the subscription after a successful payment.
+    kind: Mapped[str] = mapped_column(String(16), default="grant")
+    percent: Mapped[int | None] = mapped_column(Integer, nullable=True)
     days: Mapped[int] = mapped_column(Integer, default=30)
     traffic_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     device_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -233,6 +246,8 @@ class ProxyAccess(Base):
     order_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("orders.id"), nullable=True)
     socks_username: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     socks_password: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    web_username: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    web_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -258,7 +273,7 @@ class SupportThread(Base):
     )
 
     user: Mapped[User] = relationship()
-    messages: Mapped[list[SupportMessage]] = relationship(
+    messages: Mapped[list["SupportMessage"]] = relationship(
         back_populates="thread", order_by="SupportMessage.created_at"
     )
 
@@ -294,4 +309,26 @@ class CasinoSpin(Base):
     net_days: Mapped[int] = mapped_column(Integer, default=-1)
     grid: Mapped[list] = mapped_column(JSONB, default=list)
     winning_lines: Mapped[list] = mapped_column(JSONB, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BalanceTransaction(Base):
+    """Auditable ledger for the internal, non-refillable user balance."""
+
+    __tablename__ = "balance_transactions"
+    __table_args__ = (Index("ix_balance_tx_user_created", "user_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), index=True
+    )
+    # referral_reward = +10% of a referral's payment; order_spend = checkout debit.
+    reason: Mapped[str] = mapped_column(String(32))
+    delta: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("orders.id"), nullable=True
+    )
+    source_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -22,6 +22,7 @@ from app.services.devices import (
     touch_device,
 )
 from app.services.happ import (
+    build_blocked_subscription_response,
     announce_header,
     build_happ_redirect_html,
     build_expired_subscription_response,
@@ -72,6 +73,10 @@ async def subscription_proxy(
     sub = result.scalar_one_or_none()
     if not sub:
         raise HTTPException(status_code=404, detail="Subscription not found")
+    owner = (await db.execute(select(User).where(User.id == sub.user_id))).scalar_one_or_none()
+    if owner is not None and getattr(owner, "is_blocked", False):
+        body, headers = build_blocked_subscription_response(sub, settings)
+        return Response(content=body, media_type="text/plain; charset=utf-8", headers=headers)
     is_expired = sub.ends_at <= datetime.now(timezone.utc) or sub.status == SubscriptionStatus.expired
     if is_expired:
         body, headers = build_expired_subscription_response(sub, settings)

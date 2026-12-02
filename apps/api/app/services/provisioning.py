@@ -16,6 +16,7 @@ from app.models.entities import (
     Payment,
     Plan,
     Subscription,
+    SubscriptionDevice,
     SubscriptionStatus,
     User,
     VpnNode,
@@ -114,6 +115,10 @@ def serialize_subscription(
         "traffic_used_gb": str(sub.traffic_used_gb),
         "device_limit": sub.device_limit,
         "devices_used": devices_used if devices_used is not None else 0,
+        "extra_devices": sub.extra_devices or 0,
+        "extra_devices_until": (
+            sub.extra_devices_until.isoformat() if sub.extra_devices_until else None
+        ),
         "title": display_title,
         "sub_url": sub_url,
         "happ_deep_link": build_happ_deep_link(sub_url),
@@ -281,6 +286,8 @@ async def activate_paid_order(db: AsyncSession, order: Order, settings: Settings
     duration_days = int(terms["duration_days"])
     traffic_gb = terms.get("traffic_gb")
     device_limit = int(terms["device_limit"])
+    # Bonus days from a checkout promo stack onto the paid duration.
+    duration_days += int(meta.get("bonus_days") or 0)
     # Custom packages are exact: N days from purchase moment, not stacked on old plan leftovers.
     is_custom = (meta.get("kind") == "свой") or (plan is None)
 
@@ -295,6 +302,23 @@ async def activate_paid_order(db: AsyncSession, order: Order, settings: Settings
             .limit(1)
         )
         active = result.scalar_one_or_none()
+
+    # Paid extra device slots: bump the limit for 30 days, expiry stays untouched.
+    if meta.get("kind") == "devices":
+        if not active:
+            raise ValueError("No subscription for extra device slots")
+        from app.services.site_pricing import SITE_EXTRA_DEVICE_DAYS
+
+        extra = int(meta.get("extra_devices") or 0)
+        active.device_limit = max(1, int(meta.get("device_limit") or active.device_limit))
+        active.extra_devices = (active.extra_devices or 0) + extra
+        window_end = _now() + timedelta(days=SITE_EXTRA_DEVICE_DAYS)
+        current_until = active.extra_devices_until
+        active.extra_devices_until = (
+            current_until if current_until and current_until > window_end else window_end
+        )
+        await db.flush()
+        return active
 
     if active and active.marzban_username:
         now = _now()
@@ -320,6 +344,7 @@ async def activate_paid_order(db: AsyncSession, order: Order, settings: Settings
             data_limit_bytes=data_limit,
         )
         await db.flush()
+        await _redeem_order_promo(db, order, meta)
         return active
 
     sub = Subscription(
@@ -335,7 +360,70 @@ async def activate_paid_order(db: AsyncSession, order: Order, settings: Settings
     db.add(sub)
     await db.flush()
     await provision_subscription(db, sub, settings=settings)
+    await _redeem_order_promo(db, order, meta)
     return sub
+
+
+async def _redeem_order_promo(db: AsyncSession, order: Order, meta: dict) -> None:
+    """Record checkout promo usage after a successful paid activation."""
+    code = meta.get("promo_code")
+    if not code:
+        return
+    from app.services.promo import find_promo, record_redemption
+
+    user = await db.get(User, order.user_id)
+    promo = await find_promo(db, code)
+    if user and promo:
+        await record_redemption(db, user, promo)
+
+
+async def expire_due_extra_devices(db: AsyncSession, settings: Settings | None = None) -> int:
+    """Burn off expired paid device slots and detach the newest overflow devices."""
+    settings = settings or get_settings()
+    result = await db.execute(
+        select(Subscription).where(
+            Subscription.extra_devices > 0,
+            Subscription.extra_devices_until.is_not(None),
+            Subscription.extra_devices_until <= _now(),
+        )
+    )
+    count = 0
+    for sub in result.scalars().all():
+        extra = sub.extra_devices or 0
+        sub.device_limit = max(1, sub.device_limit - extra)
+        sub.extra_devices = 0
+        sub.extra_devices_until = None
+
+        devices_result = await db.execute(
+            select(SubscriptionDevice)
+            .where(
+                SubscriptionDevice.subscription_id == sub.id,
+                SubscriptionDevice.is_blocked.is_(False),
+            )
+            .order_by(SubscriptionDevice.first_seen_at.desc())
+        )
+        devices = list(devices_result.scalars().all())
+        excess = max(0, len(devices) - sub.device_limit)
+        for device in devices[:excess]:
+            await db.delete(device)
+
+        if excess:
+            user = await db.get(User, sub.user_id)
+            if user and user.telegram_id:
+                try:
+                    await send_telegram_message(
+                        int(user.telegram_id),
+                        (
+                            f"⏳ Срок дополнительных слотов истёк — отключено "
+                            f"{excess} устр., осталось {sub.device_limit}."
+                        ),
+                        settings=settings,
+                    )
+                except Exception as exc:
+                    log.warning("extra_devices_notify_failed", error=str(exc))
+        count += 1
+    await db.commit()
+    return count
 
 
 async def mark_order_paid(
@@ -374,6 +462,9 @@ async def mark_order_paid(
         )
     )
     sub = await activate_paid_order(db, order, settings=settings)
+    from app.services.balance import apply_order_effects
+
+    await apply_order_effects(db, order, settings=settings)
     await db.commit()
     await db.refresh(order)
     if sub:

@@ -5,13 +5,24 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUpRight, List, X } from "@phosphor-icons/react";
 import Brand from "./Brand";
-import { getToken } from "@/lib/siteApi";
+import { formatRub, getToken, siteApi } from "@/lib/siteApi";
 
 export default function Header() {
   const [authed, setAuthed] = useState(false);
+  const [balance, setBalance] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
-    const sync = () => setAuthed(Boolean(getToken()));
+    const sync = () => {
+      const isAuthed = Boolean(getToken());
+      setAuthed(isAuthed);
+      if (isAuthed) {
+        siteApi.me()
+          .then((m) => setBalance(m.balance ?? "0"))
+          .catch(() => setBalance(null));
+      } else {
+        setBalance(null);
+      }
+    };
     sync();
     window.addEventListener("enigma-auth", sync);
     window.addEventListener("storage", sync);
@@ -29,6 +40,7 @@ export default function Header() {
           <Link href="/#price">Тариф</Link>
           <Link href="/setup">Как подключить</Link>
           <Link href="/#questions">Вопросы и ответы</Link>
+          <Link href="/referrals">Реферальная система</Link>
         </nav>
         <div className="header-actions">
           {!authed && <Link href="/login" className="header-login">Войти</Link>}
@@ -37,6 +49,11 @@ export default function Header() {
             <span className="header-cta-short">{authed ? "Кабинет" : "Начать"}</span>
             <ArrowUpRight size={15} aria-hidden />
           </Link>
+          {authed && balance !== null && (
+            <Link href="/referrals" className="balance-chip" title="Внутренний баланс">
+              {formatRub(balance)}
+            </Link>
+          )}
           <Dialog.Root open={menuOpen} onOpenChange={setMenuOpen}>
             <Dialog.Trigger className="mobile-trigger" aria-label="Открыть меню"><List size={24} /></Dialog.Trigger>
             <Dialog.Portal>
@@ -51,6 +68,10 @@ export default function Header() {
                   <Link href="/#price" onClick={() => setMenuOpen(false)}>Тариф</Link>
                   <Link href="/setup" onClick={() => setMenuOpen(false)}>Как подключить</Link>
                   <Link href="/#questions" onClick={() => setMenuOpen(false)}>Вопросы и ответы</Link>
+                  <Link href="/referrals" onClick={() => setMenuOpen(false)}>Реферальная система</Link>
+                  {authed && balance !== null && (
+                    <Link href="/referrals" onClick={() => setMenuOpen(false)}>Баланс: {formatRub(balance)}</Link>
+                  )}
                   <Link href={authed ? "/cabinet" : "/login"} onClick={() => setMenuOpen(false)}>{authed ? "Личный кабинет" : "Войти"}</Link>
                 </nav>
               </Dialog.Content>

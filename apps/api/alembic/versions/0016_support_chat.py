@@ -1,7 +1,7 @@
 """support chat: threads + messages
 
-Revision ID: 0013_support_chat
-Revises: 0012_email_verified
+Revision ID: 0016_support_chat
+Revises: 0015_balance_referral
 """
 
 from __future__ import annotations
@@ -10,8 +10,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 from alembic import op
 
-revision = "0013_support_chat"
-down_revision = "0012_email_verified"
+revision = "0016_support_chat"
+down_revision = "0015_balance_referral"
 branch_labels = None
 depends_on = None
 

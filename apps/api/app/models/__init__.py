@@ -1,5 +1,6 @@
 from app.db import Base
 from app.models.entities import (
+    BalanceTransaction,
     CasinoSpin,
     Order,
     Payment,
@@ -28,6 +29,7 @@ __all__ = [
     "PromoRedemption",
     "ProxyAccess",
     "CasinoSpin",
+    "BalanceTransaction",
     "SupportThread",
     "SupportMessage",
 ]

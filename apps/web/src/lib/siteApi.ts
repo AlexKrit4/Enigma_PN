@@ -21,6 +21,8 @@ export type Subscription = {
   traffic_limit_gb: number | null;
   device_limit: number;
   devices_used: number;
+  extra_devices?: number;
+  extra_devices_until?: string | null;
   devices?: Device[] | null;
   title?: string | null;
   sub_url?: string | null;
@@ -28,12 +30,56 @@ export type Subscription = {
   happ_open_url?: string | null;
 };
 
+export type ProxyInfo = {
+  id?: string;
+  status: string;
+  active: boolean;
+  title?: string | null;
+  mode?: string;
+  starts_at?: string | null;
+  ends_at?: string | null;
+  host?: string;
+  port?: string;
+  secret?: string;
+  tg_url?: string;
+  https_url?: string;
+  stats?: {
+    connections: number;
+    unique_ips: number;
+    traffic_bytes: number;
+    enabled?: boolean;
+    error?: string;
+  } | null;
+};
+
 export type Me = {
   id: string;
   email: string;
   created_at?: string | null;
   is_admin?: boolean;
+  balance?: string;
+  referral_code?: string;
+  ref_discount?: boolean;
   subscription: Subscription | null;
+  proxy: ProxyInfo | null;
+  proxy_available?: boolean;
+};
+
+export type ReferralRow = {
+  label: string;
+  orders_paid: number;
+  paid_total: string;
+  bonus_total: string;
+};
+
+export type Referrals = {
+  code: string;
+  link: string;
+  balance: string;
+  invited: number;
+  paid_count: number;
+  earned_total: string;
+  referrals: ReferralRow[];
 };
 
 export type AdminOverview = {
@@ -61,9 +107,13 @@ export type AdminOverview = {
 
 export type AdminUser = {
   id: string;
-  email: string;
+  email: string | null;
+  telegram_id?: number | null;
+  username?: string | null;
   created_at?: string | null;
   email_verified: boolean;
+  registration_ip?: string | null;
+  last_seen_ip?: string | null;
   is_admin: boolean;
   telegram_linked: boolean;
   orders_paid: number;
@@ -77,6 +127,115 @@ export type AdminUser = {
     devices_connected: number;
     traffic_used_gb: string;
   } | null;
+};
+
+export type AdminDevice = {
+  id: string;
+  hwid: string;
+  label: string;
+  device_os?: string | null;
+  device_model?: string | null;
+  is_blocked: boolean;
+  first_seen_at?: string | null;
+  last_seen_at?: string | null;
+};
+
+export type AdminSubDetail = {
+  id: string;
+  status: string;
+  ends_at: string;
+  days_left?: number | null;
+  traffic_limit_gb: number | null;
+  traffic_used_gb: string;
+  device_limit: number;
+  devices_used: number;
+  devices?: AdminDevice[];
+  sub_url?: string | null;
+  happ_open_url?: string | null;
+  marzban_username?: string | null;
+  vpn?: {
+    username?: string;
+    status?: string;
+    online_at?: string | null;
+    used_traffic_gb?: number;
+    found?: boolean;
+    error?: string;
+  } | null;
+};
+
+export type AdminUserDetail = {
+  user: {
+    id: string;
+    email: string | null;
+    telegram_id: number | null;
+    username: string | null;
+    is_admin: boolean;
+    email_verified: boolean;
+    registration_ip?: string | null;
+    last_seen_ip?: string | null;
+    is_blocked?: boolean;
+    created_at?: string | null;
+  };
+  subscription: AdminSubDetail | null;
+  proxy: ProxyInfo | null;
+  orders: Order[];
+  vpn_ips?: { ip: string; last_seen: string | null; hits: number }[];
+};
+
+export type AdminGrantBody = {
+  days: number;
+  device_limit?: number;
+  traffic_gb?: number;
+  clear_traffic_limit?: boolean;
+};
+
+export type AdminLimitsBody = {
+  device_limit?: number;
+  traffic_gb?: number;
+  clear_traffic_limit?: boolean;
+};
+
+export type PromoInfo = {
+  code: string;
+  kind: "percent" | "days" | string;
+  value: number;
+  label: string;
+};
+
+export type BonusInfo = { status: "available" | "redeemed" | "invalid"; days?: number; ends_at?: string | null };
+
+export type AdminBonus = {
+  id: string;
+  code: string;
+  days: number;
+  email: string | null;
+  created_at: string | null;
+  redeemed_at: string | null;
+};
+
+export type AdminPromo = {
+  id: string;
+  code: string;
+  kind: string;
+  percent?: number | null;
+  days: number;
+  value: number;
+  label: string;
+  is_active: boolean;
+  used_count: number;
+  max_uses?: number | null;
+  expires_at?: string | null;
+  created_at?: string | null;
+  note?: string | null;
+};
+
+export type AdminPromoBody = {
+  code?: string;
+  kind: "percent" | "days";
+  value: number;
+  max_uses?: number;
+  valid_days?: number;
+  note?: string;
 };
 
 export type AdminPayment = {
@@ -95,35 +254,19 @@ export type AdminPayment = {
   paid_at?: string | null;
 };
 
-export type Session = { access_token: string; user: Me };
-export type RegisterResult = { status: "pending_verification" | string; email: string };
-
-export type SupportMsg = {
-  id: string;
-  sender: "user" | "admin" | string;
-  text: string;
-  created_at?: string | null;
-};
-
-export type SupportThreadView = {
-  thread_id: string | null;
-  unread: number;
-  messages: SupportMsg[];
-};
-
+export type SupportMsg = { id: string; sender: string; text: string; created_at: string };
+export type SupportThreadView = { thread_id: string | null; unread: number; messages: SupportMsg[] };
 export type AdminThread = {
   id: string;
   email: string | null;
   unread: number;
-  updated_at?: string | null;
-  last_message: { sender: string; text: string; created_at?: string | null } | null;
+  updated_at: string | null;
+  last_message: SupportMsg | null;
 };
+export type AdminThreadView = { thread_id: string; email: string | null; messages: SupportMsg[] };
 
-export type AdminThreadView = {
-  thread_id: string;
-  email: string | null;
-  messages: SupportMsg[];
-};
+export type Session = { access_token: string; user: Me };
+export type RegisterResult = { status: "pending_verification" | string; email: string };
 
 export type Pricing = {
   plan_name: string;
@@ -132,6 +275,7 @@ export type Pricing = {
   extra_device_price_per_month: number;
   trial_days: number;
   periods: { months: number; price: number; per_month: number }[];
+  proxy?: { plan_name: string; periods: { months: number; price: number; per_month: number }[] };
 };
 
 export type Quote = {
@@ -145,7 +289,7 @@ export type Quote = {
   title: string;
 };
 
-export type DevicesQuote = { extra_devices: number; devices: number; months: number; total: number; title: string };
+export type DevicesQuote = { extra_devices: number; devices: number; months: number; days?: number; total: number; title: string };
 
 export type Order = {
   id: string;
@@ -184,7 +328,7 @@ async function request<T>(path: string, init: RequestInit = {}, auth = true): Pr
   if (auth && token) headers.Authorization = `Bearer ${token}`;
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, { ...init, headers: { ...headers, ...(init.headers as Record<string, string>) } });
+    res = await fetch(`${API}${path}`, { cache: "no-store", ...init, headers: { ...headers, ...(init.headers as Record<string, string>) } });
   } catch {
     throw new ApiError(0, GENERIC_ERROR);
   }
@@ -219,8 +363,8 @@ export const siteApi = {
   pricing: () => request<Pricing>("/api/v1/site/pricing", {}, false),
   quote: (months: number, extra_devices: number) =>
     request<Quote>("/api/v1/site/orders/quote", { method: "POST", body: JSON.stringify({ months, extra_devices }) }, false),
-  register: (email: string, password: string) =>
-    request<RegisterResult>("/api/v1/site/register", { method: "POST", body: JSON.stringify({ email, password }) }, false),
+  register: (email: string, password: string, ref_code?: string) =>
+    request<RegisterResult>("/api/v1/site/register", { method: "POST", body: JSON.stringify({ email, password, ref_code: ref_code || undefined }) }, false),
   login: (email: string, password: string) =>
     request<Session>("/api/v1/site/login", { method: "POST", body: JSON.stringify({ email, password }) }, false),
   verify: (email: string, code: string) =>
@@ -228,12 +372,17 @@ export const siteApi = {
   resend: (email: string) =>
     request<{ ok: boolean; cooldown?: number }>("/api/v1/site/resend", { method: "POST", body: JSON.stringify({ email }) }, false),
   me: () => request<Me>("/api/v1/site/me"),
-  createOrder: (months: number, extra_devices: number) =>
-    request<Order>("/api/v1/site/orders", { method: "POST", body: JSON.stringify({ months, extra_devices }) }),
+  createOrder: (months: number, extra_devices: number, promo?: string, use_balance?: boolean) =>
+    request<Order>("/api/v1/site/orders", { method: "POST", body: JSON.stringify({ months, extra_devices, promo: promo || undefined, use_balance: !!use_balance }) }),
+  referrals: () => request<Referrals>("/api/v1/site/referrals"),
+  promoCheck: (code: string) =>
+    request<PromoInfo>("/api/v1/site/promo/check", { method: "POST", body: JSON.stringify({ code }) }),
   devicesQuote: (extra_devices: number) =>
     request<DevicesQuote>("/api/v1/site/orders/devices/quote", { method: "POST", body: JSON.stringify({ extra_devices }) }),
   createDevicesOrder: (extra_devices: number) =>
     request<Order>("/api/v1/site/orders/devices", { method: "POST", body: JSON.stringify({ extra_devices }) }),
+  createProxyOrder: (months: number) =>
+    request<Order>("/api/v1/site/orders/proxy", { method: "POST", body: JSON.stringify({ months }) }),
   orders: () => request<Order[]>("/api/v1/site/orders"),
   order: (id: string) => request<Order>(`/api/v1/site/orders/${id}`),
   kickDevice: (id: string) => request<unknown>(`/api/v1/me/devices/${id}`, { method: "DELETE" }),
@@ -241,20 +390,58 @@ export const siteApi = {
   adminUsers: () => request<AdminUser[]>("/api/v1/site/admin/users"),
   adminPayments: (status: "paid" | "pending" | "failed" = "paid") =>
     request<AdminPayment[]>(`/api/v1/site/admin/payments?status=${status}`),
+  adminUser: (id: string) => request<AdminUserDetail>(`/api/v1/site/admin/users/${id}`),
+  adminGrant: (id: string, body: AdminGrantBody) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${id}/grant`, { method: "POST", body: JSON.stringify(body) }),
+  adminRevoke: (id: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${id}/revoke`, { method: "POST" }),
+  adminLimits: (id: string, body: AdminLimitsBody) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${id}/limits`, { method: "POST", body: JSON.stringify(body) }),
+  adminResetTraffic: (id: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${id}/reset-traffic`, { method: "POST" }),
+  adminVerifyEmail: (id: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${id}/verify-email`, { method: "POST" }),
+  adminKickDevice: (userId: string, deviceId: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/devices/${deviceId}/kick`, { method: "POST" }),
+  adminGrantProxy: (userId: string, days: number) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/grant-proxy`, { method: "POST", body: JSON.stringify({ days }) }),
+  adminRevokeProxy: (userId: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/revoke-proxy`, { method: "POST" }),
+  adminConfirmOrder: (orderId: string) =>
+    request<{ ok: boolean; order_status: string; created: boolean }>(
+      `/api/v1/site/admin/orders/${orderId}/confirm`, { method: "POST" }
+    ),
+  adminDeleteUser: (userId: string) =>
+    request<{ ok: boolean; deleted: string }>(`/api/v1/site/admin/users/${userId}`, { method: "DELETE" }),
+  adminBlockUser: (userId: string, blocked: boolean) =>
+    request<{ ok: boolean; blocked: boolean }>(`/api/v1/site/admin/users/${userId}/block`, { method: "POST", body: JSON.stringify({ blocked }) }),
+  bonusInfo: (code: string) => request<BonusInfo>(`/api/v1/site/bonus/${encodeURIComponent(code)}`),
+  bonusRedeem: (code: string) =>
+    request<BonusInfo>(`/api/v1/site/bonus/${encodeURIComponent(code)}/redeem`, { method: "POST" }),
+  adminBonuses: () => request<AdminBonus[]>("/api/v1/site/admin/bonuses"),
+  adminBonusCreate: (body: { email: string; days: number }) =>
+    request<AdminBonus>("/api/v1/site/admin/bonuses", { method: "POST", body: JSON.stringify(body) }),
+  adminBonusDelete: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/site/admin/bonuses/${id}`, { method: "DELETE" }),
+  adminPromos: () => request<AdminPromo[]>("/api/v1/site/admin/promos"),
+  adminPromoCreate: (body: AdminPromoBody) =>
+    request<AdminPromo>("/api/v1/site/admin/promos", { method: "POST", body: JSON.stringify(body) }),
+  adminPromoToggle: (id: string) =>
+    request<AdminPromo>(`/api/v1/site/admin/promos/${id}/toggle`, { method: "POST" }),
+  adminPromoDelete: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/site/admin/promos/${id}`, { method: "DELETE" }),
   supportThread: () => request<SupportThreadView>("/api/v1/site/support/thread"),
   supportUnread: () => request<{ unread: number }>("/api/v1/site/support/unread"),
   supportSend: (text: string) =>
-    request<{ thread_id: string; message: SupportMsg }>("/api/v1/site/support/messages", {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    }),
+    request<{ thread_id: string; message: SupportMsg }>(
+      "/api/v1/site/support/messages", { method: "POST", body: JSON.stringify({ text }) }
+    ),
   adminThreads: () => request<AdminThread[]>("/api/v1/site/admin/support/threads"),
   adminThread: (id: string) => request<AdminThreadView>(`/api/v1/site/admin/support/threads/${id}`),
   adminReply: (id: string, text: string) =>
-    request<{ message: SupportMsg }>(`/api/v1/site/admin/support/threads/${id}/reply`, {
-      method: "POST",
-      body: JSON.stringify({ text }),
-    }),
+    request<{ message: SupportMsg }>(
+      `/api/v1/site/admin/support/threads/${id}/reply`, { method: "POST", body: JSON.stringify({ text }) }
+    ),
 };
 
 export function formatRub(value: number | string): string {
@@ -282,4 +469,9 @@ export function monthsLabel(n: number) {
 
 export function devicesLabel(n: number) {
   return `${n} ${pluralRu(n, "устройство", "устройства", "устройств")}`;
+}
+
+export function formatGbBytes(bytes: number): string {
+  const gb = bytes / (1024 ** 3);
+  return gb < 10 ? `${gb.toFixed(2)} ГБ` : `${Math.round(gb)} ГБ`;
 }

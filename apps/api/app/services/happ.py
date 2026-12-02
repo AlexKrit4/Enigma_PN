@@ -151,6 +151,38 @@ def enrich_links_for_happ(links: list[str]) -> list[str]:
     return links
 
 
+def build_blocked_subscription_response(
+    subscription: Subscription,
+    settings: Settings | None = None,
+) -> tuple[str, dict[str, str]]:
+    """Visible blocked marker shown inside Happ instead of a dead subscription."""
+    settings = settings or get_settings()
+    link = (
+        "vless://00000000-0000-0000-0000-000000000000"
+        "@subscription-blocked.invalid:443"
+        "?encryption=none&security=none&type=tcp#%D0%90%D0%BA%D0%BA%D0%B0%D1%83%D0%BD%D1%82%20%D0%B7%D0%B0%D0%B1%D0%BB%D0%BE%D0%BA%D0%B8%D1%80%D0%BE%D0%B2%D0%B0%D0%BD"
+    )
+    status_text = "Аккаунт заблокирован · напишите в поддержку: support.enigmapn@gmail.com"
+    headers = {
+        "profile-title": profile_title_header(settings.happ_profile_title),
+        "subscription-userinfo": subscription_userinfo(
+            upload=0,
+            download=0,
+            total=0,
+            expire=datetime.now(timezone.utc),
+        ),
+        "profile-update-interval": "12",
+        "content-disposition": f'attachment; filename="{settings.brand_name}.txt"',
+        "announce": announce_header(status_text),
+        "sub-info-text": header_safe_text(status_text),
+        "sub-info-color": "red",
+        "subscription-always-hwid-enable": "0",
+    }
+    if settings.happ_provider_id:
+        headers["provider-id"] = settings.happ_provider_id
+    return links_to_subscription_body([link]), headers
+
+
 def build_expired_subscription_response(
     subscription: Subscription,
     settings: Settings | None = None,

@@ -65,6 +65,20 @@ export default function HomePage() {
             </div>
             <PriceCalculator />
           </div>
+          <div className="site-container proxy-banner">
+            <div className="proxy-banner-info">
+              <div className="site-eyebrow">ОТДЕЛЬНЫЙ ТАРИФ</div>
+              <h3>Только Telegram — прокси внутри приложения</h3>
+              <p>Включается в настройках Telegram, без VPN-клиента. Работает на Android, iOS и Desktop.</p>
+            </div>
+            <div className="proxy-banner-prices">
+              <span>70 ₽ / мес</span>
+              <span>200 ₽ / 3 мес</span>
+              <span>380 ₽ / 6 мес</span>
+              <span>700 ₽ / год</span>
+            </div>
+            <Link href="/cabinet?proxy=1" className="site-btn site-btn--dark">Купить прокси <ArrowUpRight size={18} aria-hidden /></Link>
+          </div>
         </section>
         <section className="site-container site-section">
           <div className="section-top">

@@ -11,13 +11,16 @@ export default function AuthForm({ mode }: { mode: "register" | "login" }) {
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [refCode, setRefCode] = useState(() => (params.get("ref") ?? "").toUpperCase().slice(0, 16));
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const months = params.get("months");
   const devices = params.get("devices");
-  const next = months ? `/cabinet?months=${months}&devices=${devices ?? ""}&buy=1` : "/cabinet";
+  const nextParam = params.get("next");
+  const safeNext = nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : null;
+  const next = safeNext ?? (months ? `/cabinet?months=${months}&devices=${devices ?? ""}&buy=1` : "/cabinet");
   const verifyNext = (mail: string) =>
     `/verify?email=${encodeURIComponent(mail)}${months ? `&months=${months}&devices=${devices ?? ""}` : ""}`;
 
@@ -32,7 +35,7 @@ export default function AuthForm({ mode }: { mode: "register" | "login" }) {
     const mail = email.trim();
     try {
       if (mode === "register") {
-        await siteApi.register(mail, password);
+        await siteApi.register(mail, password, refCode.trim() || undefined);
         router.replace(verifyNext(mail));
       } else {
         const session = await siteApi.login(mail, password);
@@ -40,7 +43,7 @@ export default function AuthForm({ mode }: { mode: "register" | "login" }) {
         router.replace(next);
       }
     } catch (err) {
-      if (mode === "login" && err instanceof ApiError && err.status === 403) {
+      if (mode === "login" && err instanceof ApiError && err.status === 403 && err.message.includes("Подтвердите email")) {
         router.replace(verifyNext(mail));
         return;
       }
@@ -67,6 +70,12 @@ export default function AuthForm({ mode }: { mode: "register" | "login" }) {
         <input id="password" type={showPassword ? "text" : "password"} required minLength={isRegister ? 8 : 1} autoComplete={isRegister ? "new-password" : "current-password"} value={password} onChange={(e) => setPassword(e.target.value)} className="site-input" placeholder={isRegister ? "Не менее 8 символов" : "Ваш пароль"} />
         <button type="button" onClick={() => setShowPassword((v) => !v)} className="icon-button password-toggle" aria-label={showPassword ? "Скрыть пароль" : "Показать пароль"} aria-pressed={showPassword}>{showPassword ? <EyeSlash size={20} aria-hidden /> : <Eye size={20} aria-hidden />}</button>
       </div>
+      {isRegister && (
+        <label className="site-label">
+          Реферальный код <span className="site-muted">(необязательно)</span>
+          <input type="text" autoComplete="off" value={refCode} onChange={(e) => setRefCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6))} className="site-input" placeholder="Например, KXLMQZ" maxLength={6} />
+        </label>
+      )}
       {error && <p className="site-alert" role="alert">{error}</p>}
       <button type="submit" disabled={busy} className="site-btn site-btn--dark site-btn--full form-submit">
         {busy ? "Секунду…" : isRegister ? "Зарегистрироваться" : "Войти"}

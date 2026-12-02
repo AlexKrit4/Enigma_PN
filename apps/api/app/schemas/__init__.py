@@ -202,6 +202,7 @@ class StatsOut(BaseModel):
 class SiteRegisterIn(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    ref_code: str | None = Field(default=None, max_length=16)
 
 
 class SiteLoginIn(BaseModel):
@@ -212,10 +213,29 @@ class SiteLoginIn(BaseModel):
 class SiteOrderIn(BaseModel):
     months: int = Field(ge=1, le=12)
     extra_devices: int = Field(default=0, ge=0, le=45)
+    promo: str | None = Field(default=None, max_length=64)
+    use_balance: bool = False
+
+
+class SitePromoCheckIn(BaseModel):
+    code: str = Field(min_length=2, max_length=64)
+
+
+class SiteAdminPromoIn(BaseModel):
+    code: str | None = Field(default=None, max_length=64)
+    kind: str = Field(pattern="^(percent|days)$")
+    value: int = Field(gt=0, le=3650)
+    max_uses: int | None = Field(default=None, ge=1)
+    valid_days: int | None = Field(default=None, ge=1, le=3650)
+    note: str | None = Field(default=None, max_length=255)
 
 
 class SiteDevicesOrderIn(BaseModel):
     extra_devices: int = Field(ge=1, le=45)
+
+
+class SiteProxyOrderIn(BaseModel):
+    months: int = Field(ge=1, le=12)
 
 
 class SiteVerifyIn(BaseModel):

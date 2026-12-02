@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import hashlib
 from math import ceil
 import secrets
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import bcrypt
-from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import func, select
+from fastapi import Body, APIRouter, Depends, HTTPException, Request
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
@@ -16,9 +17,15 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.deps import create_access_token, get_current_user, require_admin
 from app.models.entities import (
+    BalanceTransaction,
+    CasinoSpin,
     Order,
     OrderStatus,
+    Payment,
     Plan,
+    PromoCode,
+    PromoRedemption,
+    ProxyAccess,
     Subscription,
     SubscriptionDevice,
     SubscriptionStatus,
@@ -27,19 +34,52 @@ from app.models.entities import (
     User,
 )
 from app.schemas import (
+    AdminExtendIn,
+    AdminGrantIn,
+    AdminLimitsIn,
+    SiteAdminPromoIn,
     SiteDevicesOrderIn,
     SiteLoginIn,
     SiteOrderIn,
+    SitePromoCheckIn,
+    SiteProxyOrderIn,
     SiteRegisterIn,
     SiteResendIn,
     SiteSupportMessageIn,
     SiteVerifyIn,
 )
+from app.services.balance import (
+    REF_FIRST_ORDER_PERCENT,
+    ref_discount_available,
+    referral_summary,
+)
+from app.services.devices import kick_device, list_devices, serialize_device
+from app.services.marzban import MarzbanClient
+from app.services.promo import (
+    bonus_window,
+    discounted_total,
+    normalize_code,
+    promo_label,
+    resolve_checkout_promo,
+    serialize_promo,
+)
+from app.services.proxy import (
+    fetch_web_stats,
+    get_proxy_access,
+    grant_or_extend_proxy,
+    proxy_configured,
+    revoke_proxy_access,
+    serialize_proxy_access,
+)
 from app.services.provisioning import (
     create_order,
     create_trial,
     get_active_subscription,
+    grant_subscription,
+    mark_order_paid,
+    revoke_subscription,
     serialize_subscription_with_devices,
+    update_subscription_limits,
 )
 from app.services.site_pricing import (
     SITE_BASE_DEVICES,
@@ -47,6 +87,7 @@ from app.services.site_pricing import (
     SITE_TRIAL_DAYS,
     pricing_catalog,
     quote_extra_devices,
+    quote_proxy,
     quote_subscription,
     to_money,
 )
@@ -143,14 +184,24 @@ def _order_payload(order: Order, payment_url: str | None = None) -> dict:
 
 async def _me_payload(db: AsyncSession, user: User, settings: Settings) -> dict:
     sub = await get_active_subscription(db, user.id)
+    proxy_access = await get_proxy_access(db, user.id)
+    proxy = serialize_proxy_access(proxy_access, settings)
+    if proxy:
+        proxy["stats"] = await fetch_web_stats(proxy_access, settings)
     return {
         "id": str(user.id),
         "email": user.email,
         "created_at": user.created_at.isoformat() if user.created_at else None,
         "is_admin": bool(user.is_admin),
+        "balance": str(user.balance),
+        "referral_code": user.referral_code,
+            "is_blocked": bool(getattr(user, "is_blocked", False)),
+        "ref_discount": await ref_discount_available(db, user),
         "subscription": await serialize_subscription_with_devices(
             db, sub, settings, include_devices=True
         ),
+        "proxy": proxy,
+        "proxy_available": proxy_configured(settings),
     }
 
 
@@ -174,6 +225,15 @@ async def site_quote(body: SiteOrderIn) -> dict:
         raise HTTPException(status_code=400, detail="Проверьте параметры заказа")
 
 
+def _client_ip(request: Request) -> str | None:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first[:45]
+    return request.client.host[:45] if request.client else None
+
+
 @router.post("/register")
 async def site_register(
     body: SiteRegisterIn,
@@ -186,11 +246,29 @@ async def site_register(
     user = result.scalar_one_or_none()
     if user and user.password_hash and user.email_verified:
         raise HTTPException(status_code=409, detail="Этот email уже зарегистрирован. Войдите в аккаунт.")
+
+    referrer = None
+    ref_code = (body.ref_code or "").strip().upper()
+    if ref_code:
+        referrer = (
+            await db.execute(select(User).where(User.referral_code == ref_code))
+        ).scalar_one_or_none()
+        if not referrer:
+            raise HTTPException(status_code=400, detail="Реферальный код не найден")
+        if referrer.email and referrer.email.lower() == email:
+            raise HTTPException(status_code=400, detail="Нельзя указать свой реферальный код")
+
     if not user:
         user = User(email=email)
         db.add(user)
+    if referrer and not user.referred_by_id:
+        user.referred_by_id = referrer.id
     user.password_hash = _hash_password(body.password)
     user.email_verified = False
+    ip = _client_ip(request)
+    if ip:
+        user.registration_ip = ip
+        user.last_seen_ip = ip
     await db.commit()
 
     await _issue_code(request.app.state.redis, email, settings)
@@ -212,7 +290,14 @@ async def site_verify(
     user = result.scalar_one_or_none()
     if not user or not user.password_hash:
         raise HTTPException(status_code=400, detail="Сначала зарегистрируйтесь.")
+    if getattr(user, "is_blocked", False):
+        raise HTTPException(status_code=403, detail="Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com")
     user.email_verified = True
+    _ip = _client_ip(request)
+    if _ip:
+        user.last_seen_ip = _ip
+        if not user.registration_ip:
+            user.registration_ip = _ip
 
     if not await get_active_subscription(db, user.id):
         await create_trial(
@@ -261,9 +346,17 @@ async def site_login(
     user = result.scalar_one_or_none()
     if not user or not user.password_hash or not _verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
+    if getattr(user, "is_blocked", False):
+        raise HTTPException(status_code=403, detail="Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com")
     if not user.email_verified:
         await _issue_code(request.app.state.redis, email, settings)
         raise HTTPException(status_code=403, detail="Подтвердите email — мы отправили вам код.")
+    _lip = _client_ip(request)
+    if _lip:
+        user.last_seen_ip = _lip
+        if not user.registration_ip:
+            user.registration_ip = _lip
+        await db.commit()
     return {
         "access_token": create_access_token(user.id, settings),
         "user": await _me_payload(db, user, settings),
@@ -276,12 +369,50 @@ async def site_me(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
+    if getattr(user, "is_blocked", False):
+        raise HTTPException(status_code=403, detail="Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com")
     return await _me_payload(db, user, settings)
 
 
 @router.post("/logout")
 async def site_logout() -> dict:
     return {"ok": True}
+
+
+@router.post("/promo/check")
+async def site_promo_check(
+    body: SitePromoCheckIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Validate a checkout promo and tell the user what it does."""
+    try:
+        promo = await resolve_checkout_promo(db, user, body.code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "code": promo.code,
+        "kind": promo.kind,
+        "value": promo.percent if promo.kind == "percent" else promo.days,
+        "label": promo_label(promo),
+    }
+
+
+@router.get("/referrals")
+async def site_referrals(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    summary = await referral_summary(db, user.id)
+    base = f"https://{settings.web_domain}"
+    return {
+        "code": user.referral_code,
+        "link": f"{base}/register?ref={user.referral_code}",
+        "balance": str(user.balance),
+        **summary,
+    }
 
 
 @router.post("/orders")
@@ -298,17 +429,101 @@ async def site_create_order(
     plan = await _site_plan(db)
     if not plan:
         raise HTTPException(status_code=500, detail="Тариф временно недоступен")
+
+    promo = None
+    if body.promo:
+        try:
+            promo = await resolve_checkout_promo(db, user, body.promo)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    # Automatic -25% on the first paid order of a referred user. A promo code
+    # on that order replaces the referral discount (they never stack).
+    ref_discount = False
+    if not promo:
+        ref_discount = await ref_discount_available(db, user)
+
+    if body.use_balance and promo:
+        raise HTTPException(
+            status_code=400, detail="Промокод и оплата балансом вместе не работают"
+        )
+    if body.use_balance and ref_discount:
+        raise HTTPException(
+            status_code=400,
+            detail="Реферальная скидка и оплата балансом вместе не работают",
+        )
+
+    amount = quote["total"]
+    meta_extra = {
+        "duration_days": quote["days"],
+        "traffic_gb": None,
+        "device_limit": quote["devices"],
+        "title": quote["title"],
+    }
+    if promo:
+        meta_extra["promo_code"] = promo.code
+        meta_extra["title"] = f"{quote['title']} · промокод {promo.code}"
+        if promo.kind == "percent":
+            amount = discounted_total(amount, promo.percent or 0)
+        else:
+            meta_extra["bonus_days"] = promo.days
+    elif ref_discount:
+        meta_extra["ref_discount"] = REF_FIRST_ORDER_PERCENT
+        meta_extra["title"] = f"{quote['title']} · реферальная скидка −{REF_FIRST_ORDER_PERCENT}%"
+        amount = discounted_total(amount, REF_FIRST_ORDER_PERCENT)
+
+    if body.use_balance:
+        use = min(Decimal(user.balance), Decimal(amount))
+        if use > 0:
+            meta_extra["balance_used"] = str(use)
+            meta_extra["title"] = f"{meta_extra['title']} · баланс −{use} ₽"
+            amount = Decimal(amount) - use
+
     order = await create_order(
         db,
         user,
         plan,
+        amount=to_money(amount),
+        meta_extra=meta_extra,
+    )
+
+    # Fully covered by the internal balance — settle without YooMoney.
+    if Decimal(order.amount) <= 0:
+        await mark_order_paid(
+            db,
+            order=order,
+            external_id=f"balance-{order.payment_label}",
+            raw={"paid_with": "balance"},
+            settings=settings,
+        )
+        return _order_payload(order)
+
+    provider = YooMoneyProvider(settings)
+    redirect = provider.create_payment(order, description=f"{settings.brand_name}: {quote['title']}")
+    return _order_payload(order, redirect.payment_url)
+
+
+@router.post("/orders/proxy")
+async def site_create_proxy_order(
+    body: SiteProxyOrderIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    try:
+        quote = quote_proxy(body.months)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Проверьте параметры заказа")
+    order = await create_order(
+        db,
+        user,
+        None,
         amount=to_money(quote["total"]),
-        meta_extra={
-            "duration_days": quote["days"],
-            "traffic_gb": None,
-            "device_limit": quote["devices"],
-            "title": quote["title"],
-        },
+        duration_days=quote["days"],
+        traffic_gb=None,
+        device_limit=1,
+        title=quote["title"],
+        kind="прокси",
     )
     provider = YooMoneyProvider(settings)
     redirect = provider.create_payment(order, description=f"{settings.brand_name}: {quote['title']}")
@@ -345,18 +560,17 @@ async def site_create_devices_order(
     except ValueError:
         raise HTTPException(status_code=400, detail="Проверьте параметры заказа")
 
-    now = datetime.now(timezone.utc)
-    remaining_days = max(1, ceil((sub.ends_at - now).total_seconds() / 86400))
     order = await create_order(
         db,
         user,
         None,
         amount=to_money(quote["total"]),
-        duration_days=remaining_days,
+        duration_days=quote["days"],
         traffic_gb=None,
         device_limit=quote["devices"],
         title=quote["title"],
-        kind="свой",
+        kind="devices",
+        meta_extra={"extra_devices": quote["extra_devices"]},
     )
     provider = YooMoneyProvider(settings)
     redirect = provider.create_payment(order, description=f"{settings.brand_name}: {quote['title']}")
@@ -534,7 +748,7 @@ async def site_admin_users(
 ) -> list[dict]:
     now = datetime.now(timezone.utc)
     result = await db.execute(
-        select(User).where(User.email.isnot(None)).order_by(User.created_at.desc()).limit(500)
+        select(User).order_by(User.created_at.desc()).limit(500)
     )
     users = result.scalars().all()
     if not users:
@@ -582,8 +796,13 @@ async def site_admin_users(
             {
                 "id": str(u.id),
                 "email": u.email,
+                "telegram_id": u.telegram_id,
+                "username": u.username,
                 "created_at": u.created_at.isoformat() if u.created_at else None,
                 "email_verified": bool(u.email_verified),
+                "registration_ip": u.registration_ip,
+                "last_seen_ip": u.last_seen_ip,
+            "is_blocked": bool(getattr(u, "is_blocked", False)),
                 "is_admin": bool(u.is_admin),
                 "telegram_linked": bool(u.telegram_id),
                 "orders_paid": paid_cnt,
@@ -656,8 +875,503 @@ async def site_admin_payments(
     return payload
 
 
-# ── Support chat (site users ↔ admin) ────────────────────────────────────────
+# ── Site admin: user & subscription management ────────────────────────
 
+
+async def _admin_get_user(db: AsyncSession, user_id: UUID) -> User:
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    return user
+
+
+async def _admin_user_detail(db: AsyncSession, user: User, settings: Settings) -> dict:
+    from sqlalchemy.orm import selectinload
+
+    sub = await get_active_subscription(db, user.id)
+    if not sub:
+        result = await db.execute(
+            select(Subscription)
+            .options(selectinload(Subscription.plan))
+            .where(Subscription.user_id == user.id)
+            .order_by(Subscription.ends_at.desc())
+            .limit(1)
+        )
+        sub = result.scalar_one_or_none()
+
+    vpn: dict | None = None
+    if sub and sub.marzban_username:
+        try:
+            data = await MarzbanClient(settings).get_user(sub.marzban_username)
+        except Exception as exc:
+            vpn = {"error": str(exc), "username": sub.marzban_username}
+        else:
+            if data:
+                used = data.get("used_traffic") or 0
+                used_gb = round(float(used) / (1024**3), 3)
+                vpn = {
+                    "username": sub.marzban_username,
+                    "found": True,
+                    "status": data.get("status"),
+                    "online_at": data.get("online_at"),
+                    "used_traffic_gb": used_gb,
+                }
+                try:
+                    from decimal import Decimal as _Dec
+
+                    sub.traffic_used_gb = _Dec(str(used_gb))
+                    await db.commit()
+                except Exception:
+                    await db.rollback()
+            else:
+                vpn = {"username": sub.marzban_username, "found": False}
+
+    sub_payload = None
+    if sub:
+        sub_payload = await serialize_subscription_with_devices(
+            db, sub, settings, include_devices=False
+        )
+        if sub_payload is not None:
+            sub_payload["devices"] = [
+                serialize_device(d) for d in await list_devices(db, sub.id)
+            ]
+            sub_payload["marzban_username"] = sub.marzban_username
+            sub_payload["vpn"] = vpn
+
+    orders_result = await db.execute(
+        select(Order)
+        .where(Order.user_id == user.id)
+        .order_by(Order.created_at.desc())
+        .limit(10)
+    )
+    orders = [_order_payload(o) for o in orders_result.scalars()]
+
+    proxy_access = await get_proxy_access(db, user.id)
+    proxy = serialize_proxy_access(proxy_access, settings)
+    if proxy:
+        proxy["stats"] = await fetch_web_stats(proxy_access, settings)
+
+    vpn_ips = []
+    if sub and sub.marzban_username:
+        rows = (
+            await db.execute(
+                text(
+                    "SELECT host(ip), last_seen, hits FROM vpn_ips "
+                    "WHERE marzban_username = :u ORDER BY last_seen DESC LIMIT 30"
+                ),
+                {"u": sub.marzban_username},
+            )
+        ).all()
+        vpn_ips = [
+            {"ip": r[0], "last_seen": r[1].isoformat() if r[1] else None, "hits": r[2]}
+            for r in rows
+        ]
+
+    return {
+        "user": {
+            "id": str(user.id),
+            "email": user.email,
+            "telegram_id": user.telegram_id,
+            "username": user.username,
+            "is_admin": bool(user.is_admin),
+            "email_verified": bool(user.email_verified),
+            "balance": str(user.balance),
+            "referral_code": user.referral_code,
+            "registration_ip": user.registration_ip,
+            "last_seen_ip": user.last_seen_ip,
+            "is_blocked": bool(getattr(user, "is_blocked", False)),
+            "created_at": user.created_at.isoformat() if user.created_at else None,
+        },
+        "subscription": sub_payload,
+        "proxy": proxy,
+        "orders": orders,
+        "vpn_ips": vpn_ips,
+    }
+
+
+@router.get("/admin/users/{user_id}")
+async def site_admin_user_detail(
+    user_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    user = await _admin_get_user(db, user_id)
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/grant")
+async def site_admin_grant(
+    user_id: UUID,
+    body: AdminGrantIn,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Issue or extend a subscription. Stacks days onto remaining time. Silent."""
+    user = await _admin_get_user(db, user_id)
+    try:
+        await grant_subscription(
+            db,
+            user=user,
+            days=body.days,
+            traffic_gb=body.traffic_gb,
+            clear_traffic_limit=body.clear_traffic_limit or body.traffic_gb == 0,
+            device_limit=body.device_limit,
+            settings=settings,
+            notify=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Не удалось обновить доступ в VPN-панели: {exc}") from exc
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/revoke")
+async def site_admin_revoke(
+    user_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Disable subscription and cut off VPN access. Silent."""
+    user = await _admin_get_user(db, user_id)
+    sub = await revoke_subscription(db, user=user, settings=settings)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Нет подписки")
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/limits")
+async def site_admin_limits(
+    user_id: UUID,
+    body: AdminLimitsIn,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Update device/traffic limits without touching expiry. Silent."""
+    user = await _admin_get_user(db, user_id)
+    try:
+        await update_subscription_limits(
+            db,
+            user=user,
+            traffic_gb=body.traffic_gb,
+            clear_traffic_limit=body.clear_traffic_limit,
+            device_limit=body.device_limit,
+            settings=settings,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/grant-proxy")
+async def site_admin_grant_proxy(
+    user_id: UUID,
+    body: AdminExtendIn,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Issue or extend Telegram proxy access. Stacks days onto remaining time."""
+    user = await _admin_get_user(db, user_id)
+    try:
+        await grant_or_extend_proxy(db, user=user, days=body.days, stack=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await db.commit()
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/revoke-proxy")
+async def site_admin_revoke_proxy(
+    user_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    user = await _admin_get_user(db, user_id)
+    access = await revoke_proxy_access(db, user=user)
+    if not access:
+        raise HTTPException(status_code=404, detail="Нет прокси-доступа")
+    await db.commit()
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/reset-traffic")
+async def site_admin_reset_traffic(
+    user_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    user = await _admin_get_user(db, user_id)
+    sub = await get_active_subscription(db, user.id)
+    if not sub or not sub.marzban_username:
+        raise HTTPException(status_code=404, detail="Нет активной подписки")
+    ok = await MarzbanClient(settings).reset_user_usage(sub.marzban_username)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Пользователь не найден в VPN-панели")
+    from decimal import Decimal as _Dec
+
+    sub.traffic_used_gb = _Dec("0")
+    await db.commit()
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/verify-email")
+async def site_admin_verify_email(
+    user_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Manually confirm the email and grant the standard trial if none exists."""
+    user = await _admin_get_user(db, user_id)
+    if not user.email:
+        raise HTTPException(status_code=400, detail="У пользователя нет email")
+    user.email_verified = True
+    if not await get_active_subscription(db, user.id):
+        await create_trial(
+            db,
+            user,
+            settings,
+            traffic_gb=None,
+            device_limit=SITE_BASE_DEVICES,
+            duration_days=SITE_TRIAL_DAYS,
+        )
+    await db.commit()
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/devices/{device_id}/kick")
+async def site_admin_kick_device(
+    user_id: UUID,
+    device_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    user = await _admin_get_user(db, user_id)
+    result = await db.execute(
+        select(Subscription)
+        .where(Subscription.user_id == user.id)
+        .order_by(Subscription.ends_at.desc())
+        .limit(1)
+    )
+    sub = result.scalar_one_or_none()
+    if not sub:
+        raise HTTPException(status_code=404, detail="Нет подписки")
+    device = await kick_device(db, subscription_id=sub.id, device_id=device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Устройство не найдено")
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/orders/{order_id}/confirm")
+async def site_admin_confirm_order(
+    order_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Manually mark a pending order as paid (grants the subscription)."""
+    order = await db.get(Order, order_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    if order.status == OrderStatus.paid:
+        return {"ok": True, "order_status": "paid", "created": False}
+    if order.status != OrderStatus.pending:
+        raise HTTPException(status_code=400, detail=f"Заказ в статусе {order.status.value}")
+    order, sub, created = await mark_order_paid(
+        db,
+        order=order,
+        external_id=order.payment_external_id or f"manual-{order.payment_label}",
+        raw={"manual": True, "via": "site_admin"},
+        settings=settings,
+    )
+    return {"ok": True, "order_status": order.status.value, "created": created}
+
+
+@router.post("/admin/users/{user_id}/block")
+async def site_admin_block_user(
+    user_id: UUID,
+    body: dict = Body(...),
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Block/unblock user: no site access, VPN traffic disabled in Marzban."""
+    user = await _admin_get_user(db, user_id)
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="Нельзя заблокировать самого себя")
+    blocked = bool(body.get("blocked", True))
+    user.is_blocked = blocked
+    subs = (
+        await db.execute(select(Subscription).where(Subscription.user_id == user.id))
+    ).scalars().all()
+    marzban = MarzbanClient(settings)
+    new_status = "disabled" if blocked else "active"
+    errors = []
+    for sub in subs:
+        if sub.marzban_username:
+            try:
+                await marzban.modify_user(sub.marzban_username, status=new_status)
+            except Exception as exc:
+                log.warning("admin_block_marzban_failed", username=sub.marzban_username, error=str(exc))
+                errors.append(sub.marzban_username)
+    await db.commit()
+    return {"ok": True, "blocked": blocked, "marzban_errors": errors}
+
+
+@router.delete("/admin/users/{user_id}")
+async def site_admin_delete_user(
+    user_id: UUID,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Delete the user and all their data; cuts VPN/proxy access first."""
+    user = await _admin_get_user(db, user_id)
+    if user.id == admin.id:
+        raise HTTPException(status_code=400, detail="Нельзя удалить самого себя")
+    if user.is_admin:
+        raise HTTPException(status_code=400, detail="Нельзя удалить администратора")
+
+    subs = (
+        await db.execute(select(Subscription).where(Subscription.user_id == user.id))
+    ).scalars().all()
+
+    # External access is best-effort: a dead Marzban/Telemt must not block deletion.
+    marzban = MarzbanClient(settings)
+    for sub in subs:
+        if sub.marzban_username:
+            try:
+                await marzban.delete_user(sub.marzban_username)
+            except Exception as exc:
+                log.warning(
+                    "admin_delete_marzban_failed",
+                    username=sub.marzban_username,
+                    error=str(exc),
+                )
+
+    if await get_proxy_access(db, user.id):
+        try:
+            await revoke_proxy_access(db, user=user)
+        except Exception as exc:
+            log.warning("admin_delete_proxy_revoke_failed", user_id=str(user.id), error=str(exc))
+
+    sub_ids = [s.id for s in subs]
+    await db.execute(delete(CasinoSpin).where(CasinoSpin.user_id == user.id))
+    if sub_ids:
+        await db.execute(
+            delete(SubscriptionDevice).where(SubscriptionDevice.subscription_id.in_(sub_ids))
+        )
+    await db.execute(delete(Subscription).where(Subscription.user_id == user.id))
+    await db.execute(delete(ProxyAccess).where(ProxyAccess.user_id == user.id))
+    order_ids = (
+        await db.execute(select(Order.id).where(Order.user_id == user.id))
+    ).scalars().all()
+    tx_clauses = [
+        BalanceTransaction.user_id == user.id,
+        BalanceTransaction.source_user_id == user.id,
+    ]
+    if order_ids:
+        tx_clauses.append(BalanceTransaction.order_id.in_(order_ids))
+    await db.execute(delete(BalanceTransaction).where(or_(*tx_clauses)))
+    if order_ids:
+        await db.execute(delete(Payment).where(Payment.order_id.in_(order_ids)))
+    await db.execute(delete(Order).where(Order.user_id == user.id))
+    await db.execute(delete(PromoRedemption).where(PromoRedemption.user_id == user.id))
+    await db.execute(update(User).where(User.referred_by_id == user.id).values(referred_by_id=None))
+    thread_ids = (
+        await db.execute(select(SupportThread.id).where(SupportThread.user_id == user.id))
+    ).scalars().all()
+    if thread_ids:
+        await db.execute(delete(SupportMessage).where(SupportMessage.thread_id.in_(thread_ids)))
+        await db.execute(delete(SupportThread).where(SupportThread.id.in_(thread_ids)))
+    await db.delete(user)
+    await db.commit()
+    log.info("admin_user_deleted", user_id=str(user_id), by=str(admin.id))
+    return {"ok": True, "deleted": str(user_id)}
+
+
+# ── Site admin: promo codes ────────────────────────────────────────────
+
+
+@router.get("/admin/promos")
+async def site_admin_promos(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    result = await db.execute(
+        select(PromoCode).order_by(PromoCode.created_at.desc()).limit(100)
+    )
+    return [serialize_promo(p) for p in result.scalars()]
+
+
+@router.post("/admin/promos")
+async def site_admin_create_promo(
+    body: SiteAdminPromoIn,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Create a checkout promo: kind=percent (1..90) or kind=days (bonus days)."""
+    if body.kind == "percent" and not 1 <= body.value <= 90:
+        raise HTTPException(status_code=400, detail="Скидка должна быть 1–90%")
+    code = normalize_code(body.code or "") or secrets.token_hex(4).upper()
+    if len(code) < 2:
+        raise HTTPException(status_code=400, detail="Код слишком короткий")
+    existing = await db.execute(select(PromoCode).where(func.upper(PromoCode.code) == code))
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=409, detail="Такой промокод уже есть")
+    promo = PromoCode(
+        code=code,
+        kind=body.kind,
+        percent=body.value if body.kind == "percent" else None,
+        days=body.value,
+        max_uses=body.max_uses,
+        expires_at=bonus_window(body.valid_days),
+        note=body.note,
+    )
+    db.add(promo)
+    await db.commit()
+    await db.refresh(promo)
+    return serialize_promo(promo)
+
+
+@router.post("/admin/promos/{promo_id}/toggle")
+async def site_admin_toggle_promo(
+    promo_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    promo = await db.get(PromoCode, promo_id)
+    if not promo:
+        raise HTTPException(status_code=404, detail="Промокод не найден")
+    promo.is_active = not promo.is_active
+    await db.commit()
+    return serialize_promo(promo)
+
+
+@router.delete("/admin/promos/{promo_id}")
+async def site_admin_delete_promo(
+    promo_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    promo = await db.get(PromoCode, promo_id)
+    if not promo:
+        raise HTTPException(status_code=404, detail="Промокод не найден")
+    await db.execute(delete(PromoRedemption).where(PromoRedemption.promo_id == promo.id))
+    await db.delete(promo)
+    await db.commit()
+    return {"ok": True, "deleted": str(promo_id)}
+
+
+# ── Support chat ──────────────────────────────────────────────────────────
 
 def _msg_payload(m: SupportMessage) -> dict:
     return {
@@ -668,10 +1382,11 @@ def _msg_payload(m: SupportMessage) -> dict:
     }
 
 
-async def _get_or_create_thread(db: AsyncSession, user: User) -> SupportThread:
-    result = await db.execute(select(SupportThread).where(SupportThread.user_id == user.id))
-    thread = result.scalar_one_or_none()
-    if not thread:
+async def _get_or_create_thread(db: AsyncSession, user: User, create: bool) -> SupportThread | None:
+    thread = (
+        await db.execute(select(SupportThread).where(SupportThread.user_id == user.id))
+    ).scalar_one_or_none()
+    if thread is None and create:
         thread = SupportThread(user_id=user.id)
         db.add(thread)
         await db.flush()
@@ -683,24 +1398,23 @@ async def site_support_thread(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    result = await db.execute(select(SupportThread).where(SupportThread.user_id == user.id))
-    thread = result.scalar_one_or_none()
-    if not thread:
+    thread = await _get_or_create_thread(db, user, False)
+    if thread is None:
         return {"thread_id": None, "unread": 0, "messages": []}
-    if thread.user_unread:
-        thread.user_unread = 0
-        await db.commit()
-        await db.refresh(thread)
-    msgs = await db.execute(
-        select(SupportMessage)
-        .where(SupportMessage.thread_id == thread.id)
-        .order_by(SupportMessage.created_at)
-        .limit(500)
-    )
+    thread.user_unread = 0
+    msgs = (
+        await db.execute(
+            select(SupportMessage)
+            .where(SupportMessage.thread_id == thread.id)
+            .order_by(SupportMessage.created_at)
+            .limit(500)
+        )
+    ).scalars().all()
+    await db.commit()
     return {
         "thread_id": str(thread.id),
         "unread": 0,
-        "messages": [_msg_payload(m) for m in msgs.scalars()],
+        "messages": [_msg_payload(m) for m in msgs],
     }
 
 
@@ -709,10 +1423,8 @@ async def site_support_unread(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    result = await db.execute(
-        select(SupportThread.user_unread).where(SupportThread.user_id == user.id)
-    )
-    return {"unread": result.scalar_one_or_none() or 0}
+    thread = await _get_or_create_thread(db, user, False)
+    return {"unread": thread.user_unread if thread else 0}
 
 
 @router.post("/support/messages")
@@ -721,10 +1433,13 @@ async def site_support_send(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    thread = await _get_or_create_thread(db, user)
-    msg = SupportMessage(thread_id=thread.id, sender="user", text=body.text.strip())
-    db.add(msg)
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Пустое сообщение")
+    thread = await _get_or_create_thread(db, user, True)
     thread.admin_unread = (thread.admin_unread or 0) + 1
+    msg = SupportMessage(thread_id=thread.id, sender="user", text=text)
+    db.add(msg)
     await db.commit()
     await db.refresh(msg)
     return {"thread_id": str(thread.id), "message": _msg_payload(msg)}
@@ -734,53 +1449,35 @@ async def site_support_send(
 async def site_admin_support_threads(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
-) -> list[dict]:
-    result = await db.execute(
-        select(SupportThread, User.email)
-        .join(User, SupportThread.user_id == User.id)
-        .order_by(SupportThread.updated_at.desc())
-        .limit(200)
-    )
-    rows = result.all()
-    thread_ids = [t.id for t, _ in rows]
-    last_msgs: dict[UUID, SupportMessage] = {}
-    if thread_ids:
-        for mid, tid, sender, text, created in await db.execute(
-            select(
-                SupportMessage.id,
-                SupportMessage.thread_id,
-                SupportMessage.sender,
-                SupportMessage.text,
-                SupportMessage.created_at,
+) -> list:
+    rows = (
+        await db.execute(
+            select(SupportThread, User)
+            .join(User, SupportThread.user_id == User.id)
+            .order_by(SupportThread.updated_at.desc())
+            .limit(200)
+        )
+    ).all()
+    out = []
+    for thread, owner in rows:
+        last = (
+            await db.execute(
+                select(SupportMessage)
+                .where(SupportMessage.thread_id == thread.id)
+                .order_by(SupportMessage.created_at.desc())
+                .limit(1)
             )
-            .where(SupportMessage.thread_id.in_(thread_ids))
-            .order_by(SupportMessage.created_at.desc())
-        ):
-            if tid not in last_msgs:
-                last_msgs[tid] = SupportMessage(
-                    id=mid, thread_id=tid, sender=sender, text=text, created_at=created
-                )
-    payload = []
-    for thread, email in rows:
-        last = last_msgs.get(thread.id)
-        payload.append(
+        ).scalar_one_or_none()
+        out.append(
             {
                 "id": str(thread.id),
-                "email": email,
+                "email": owner.email,
                 "unread": thread.admin_unread or 0,
                 "updated_at": thread.updated_at.isoformat() if thread.updated_at else None,
-                "last_message": (
-                    {
-                        "sender": last.sender,
-                        "text": last.text[:120],
-                        "created_at": last.created_at.isoformat() if last.created_at else None,
-                    }
-                    if last
-                    else None
-                ),
+                "last_message": _msg_payload(last) if last else None,
             }
         )
-    return payload
+    return out
 
 
 @router.get("/admin/support/threads/{thread_id}")
@@ -792,21 +1489,21 @@ async def site_admin_support_thread(
     thread = await db.get(SupportThread, thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Диалог не найден")
-    user = await db.get(User, thread.user_id)
-    if thread.admin_unread:
-        thread.admin_unread = 0
-        await db.commit()
-        await db.refresh(thread)
-    msgs = await db.execute(
-        select(SupportMessage)
-        .where(SupportMessage.thread_id == thread.id)
-        .order_by(SupportMessage.created_at)
-        .limit(1000)
-    )
+    thread.admin_unread = 0
+    owner = await db.get(User, thread.user_id)
+    msgs = (
+        await db.execute(
+            select(SupportMessage)
+            .where(SupportMessage.thread_id == thread.id)
+            .order_by(SupportMessage.created_at)
+            .limit(1000)
+        )
+    ).scalars().all()
+    await db.commit()
     return {
         "thread_id": str(thread.id),
-        "email": user.email if user else None,
-        "messages": [_msg_payload(m) for m in msgs.scalars()],
+        "email": owner.email if owner else None,
+        "messages": [_msg_payload(m) for m in msgs],
     }
 
 
@@ -817,12 +1514,152 @@ async def site_admin_support_reply(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Пустое сообщение")
     thread = await db.get(SupportThread, thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Диалог не найден")
-    msg = SupportMessage(thread_id=thread.id, sender="admin", text=body.text.strip())
-    db.add(msg)
     thread.user_unread = (thread.user_unread or 0) + 1
+    msg = SupportMessage(thread_id=thread.id, sender="admin", text=text)
+    db.add(msg)
     await db.commit()
     await db.refresh(msg)
     return {"message": _msg_payload(msg)}
+
+
+# ---------- Personal bonus links ----------
+_BONUS_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+_BONUS_BLOCKED = "Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com"
+
+
+def _bonus_code() -> str:
+    return "".join(secrets.choice(_BONUS_ALPHABET) for _ in range(10))
+
+
+def _bonus_payload(r) -> dict:
+    return {
+        "id": str(r.id),
+        "code": r.code,
+        "days": r.days,
+        "email": r.email,
+        "created_at": r.created_at.isoformat() if r.created_at else None,
+        "redeemed_at": r.redeemed_at.isoformat() if r.redeemed_at else None,
+    }
+
+
+_BONUS_SELECT = (
+    "SELECT b.id, b.code, b.days, b.created_at, b.redeemed_at, u.email "
+    "FROM site_bonuses b JOIN users u ON u.id = b.user_id "
+)
+
+
+@router.get("/admin/bonuses")
+async def site_admin_bonuses(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    rows = (await db.execute(text(_BONUS_SELECT + "ORDER BY b.created_at DESC LIMIT 100"))).all()
+    return [_bonus_payload(r) for r in rows]
+
+
+@router.post("/admin/bonuses")
+async def site_admin_bonus_create(
+    body: dict = Body(...),
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    email = str(body.get("email") or "").strip().lower()
+    try:
+        days = int(body.get("days") or 0)
+    except (TypeError, ValueError):
+        days = 0
+    if not 1 <= days <= 3650:
+        raise HTTPException(status_code=400, detail="Количество дней: от 1 до 3650")
+    user = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=404, detail="Аккаунт с такой почтой не найден")
+    for _ in range(5):
+        code = _bonus_code()
+        exists = (await db.execute(text("SELECT 1 FROM site_bonuses WHERE code = :c"), {"c": code})).first()
+        if not exists:
+            break
+    else:
+        raise HTTPException(status_code=500, detail="Не удалось сгенерировать код, попробуйте ещё раз")
+    await db.execute(
+        text(
+            "INSERT INTO site_bonuses (id, code, user_id, days, created_by) "
+            "VALUES (:id, :c, :u, :d, :a)"
+        ),
+        {"id": uuid4(), "c": code, "u": user.id, "d": days, "a": admin.id},
+    )
+    await db.commit()
+    row = (await db.execute(text(_BONUS_SELECT + "WHERE b.code = :c"), {"c": code})).first()
+    return _bonus_payload(row)
+
+
+@router.delete("/admin/bonuses/{bonus_id}")
+async def site_admin_bonus_delete(
+    bonus_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await db.execute(text("DELETE FROM site_bonuses WHERE id = :id"), {"id": bonus_id})
+    await db.commit()
+    return {"ok": True}
+
+
+def _valid_bonus_code(code: str) -> bool:
+    return 4 <= len(code) <= 32 and all(ch in _BONUS_ALPHABET for ch in code)
+
+
+@router.get("/bonus/{code}")
+async def site_bonus_info(
+    code: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    if getattr(user, "is_blocked", False):
+        raise HTTPException(status_code=403, detail=_BONUS_BLOCKED)
+    if not _valid_bonus_code(code):
+        return {"status": "invalid"}
+    row = (await db.execute(
+        text("SELECT days, redeemed_at, user_id FROM site_bonuses WHERE code = :c"), {"c": code}
+    )).first()
+    if not row or row.user_id != user.id:
+        return {"status": "invalid"}
+    if row.redeemed_at:
+        return {"status": "redeemed", "days": row.days}
+    return {"status": "available", "days": row.days}
+
+
+@router.post("/bonus/{code}/redeem")
+async def site_bonus_redeem(
+    code: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    if getattr(user, "is_blocked", False):
+        raise HTTPException(status_code=403, detail=_BONUS_BLOCKED)
+    if not _valid_bonus_code(code):
+        raise HTTPException(status_code=410, detail="Бонус недействителен")
+    row = (await db.execute(
+        text(
+            "UPDATE site_bonuses SET redeemed_at = now() "
+            "WHERE code = :c AND user_id = :u AND redeemed_at IS NULL RETURNING days"
+        ),
+        {"c": code, "u": user.id},
+    )).first()
+    if not row:
+        await db.rollback()
+        raise HTTPException(status_code=410, detail="Бонус недействителен")
+    days = int(row[0])
+    try:
+        sub = await grant_subscription(db, user=user, days=days, settings=settings, notify=False)
+    except Exception as exc:
+        await db.rollback()
+        log.warning("site_bonus_redeem_failed", user_id=str(user.id), error=str(exc))
+        raise HTTPException(status_code=502, detail="Не удалось начислить бонус. Попробуйте ещё раз через минуту.") from exc
+    await db.commit()
+    return {"status": "redeemed", "days": days, "ends_at": sub.ends_at.isoformat() if sub.ends_at else None}

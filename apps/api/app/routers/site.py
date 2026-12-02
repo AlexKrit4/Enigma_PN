@@ -165,10 +165,9 @@ async def _check_code(redis, email: str, code: str) -> bool:
     digest = await redis.get(_verify_key(email))
     if not digest:
         return False
-    tries = int(await redis.get(_tries_key(email)) or 0)
-    if tries >= CODE_MAX_TRIES:
+    tries = await redis.incr(_tries_key(email))
+    if tries > CODE_MAX_TRIES:
         return False
-    await redis.incr(_tries_key(email))
     ok = hashlib.sha256(code.strip().encode("utf-8")).hexdigest() == digest
     if ok:
         await redis.delete(_verify_key(email), _tries_key(email))

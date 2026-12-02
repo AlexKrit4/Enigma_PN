@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 import httpx
@@ -48,11 +49,13 @@ def _send_smtp(settings: Settings, to_addr: str, subject: str, body: str) -> Non
 
     if settings.smtp_starttls or settings.smtp_port == 587:
         with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20) as smtp:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
             smtp.login(settings.smtp_user, settings.smtp_password)
             smtp.send_message(msg)
     else:
-        with smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20) as smtp:
+        with smtplib.SMTP_SSL(
+            settings.smtp_host, settings.smtp_port, timeout=20, context=ssl.create_default_context()
+        ) as smtp:
             smtp.login(settings.smtp_user, settings.smtp_password)
             smtp.send_message(msg)
 

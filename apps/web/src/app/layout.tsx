@@ -5,7 +5,7 @@ const brand = process.env.NEXT_PUBLIC_BRAND_NAME || "Enigma_PN";
 
 const description =
   "VPN для сетей с белыми списками: подключается там, где другие не работают. Безлимитный трафик, 5 устройств, настройка в одно нажатие через Happ.";
-const siteUrl = `https://${process.env.NEXT_PUBLIC_WEB_DOMAIN || "bigwinzone.ru"}`;
+const siteUrl = `https://${process.env.NEXT_PUBLIC_DOMAIN || "bigwinzone.ru"}`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

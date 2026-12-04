@@ -43,14 +43,21 @@ def mtproto_configured(settings: Settings | None = None) -> bool:
     return bool(settings.mtproto_enabled and settings.mtproto_host and settings.mtproto_secret and settings.mtproto_port)
 
 
-def proxy_configured(settings: Settings | None = None) -> bool:
-    """True if any delivery backend is ready (prefer SOCKS5, else MTProto FakeTLS)."""
+def webproxy_configured(settings: Settings | None = None) -> bool:
     settings = settings or get_settings()
-    return socks_configured(settings) or mtproto_configured(settings)
+    return bool(settings.webproxy_enabled and settings.webproxy_host and settings.telemt_api_url)
+
+
+def proxy_configured(settings: Settings | None = None) -> bool:
+    """True if any delivery backend is ready (prefer WEB, else SOCKS5, else MTProto FakeTLS)."""
+    settings = settings or get_settings()
+    return webproxy_configured(settings) or socks_configured(settings) or mtproto_configured(settings)
 
 
 def proxy_mode(settings: Settings | None = None) -> str:
     settings = settings or get_settings()
+    if webproxy_configured(settings):
+        return "web"
     if socks_configured(settings):
         return "socks5"
     if mtproto_configured(settings):
@@ -119,6 +126,126 @@ def build_mtproto_links(settings: Settings | None = None) -> dict[str, str]:
         "secret": secret,
         "tg_url": f"tg://proxy?{qs}",
         "https_url": f"https://t.me/proxy?{qs}",
+    }
+
+
+def build_webproxy_links(secret: str, settings: Settings | None = None) -> dict[str, str]:
+    settings = settings or get_settings()
+    host = settings.webproxy_host
+    qs = f"server={quote(host)}&secret=dd{quote(secret)}"
+    return {
+        "mode": "web",
+        "host": host,
+        "port": "443",
+        "username": "",
+        "password": "",
+        "secret": secret,
+        "tg_url": f"tg://webproxy?{qs}",
+        "https_url": f"https://t.me/webproxy?{qs}",
+    }
+
+
+def _web_username(user: User) -> str:
+    """Deterministic telemt username per buyer ([A-Za-z0-9_.-], <=64)."""
+    return f"p{user.id.hex[:12]}"
+
+
+async def _sync_web_profiles(db: AsyncSession, settings: Settings) -> None:
+    """Push the DB-truth profile set to telemt: every active access gets a profile."""
+    from app.services import telemt
+
+    now = _now()
+    result = await db.execute(
+        select(ProxyAccess, User).join(User, ProxyAccess.user_id == User.id).where(
+            ProxyAccess.status == SubscriptionStatus.active,
+            ProxyAccess.ends_at > now,
+            ProxyAccess.web_username.isnot(None),
+        )
+    )
+    rows = list(result.all())
+    for access, _user in rows:
+        try:
+            await telemt.patch_user(access.web_username, ends_at=access.ends_at,
+                                    enabled=True, settings=settings)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("telemt patch_user failed for %s: %s", access.web_username, exc)
+    try:
+        await telemt.sync_profiles([a.web_username for a, _ in rows], settings)
+    except Exception as exc:  # noqa: BLE001
+        log.error("telemt sync_profiles failed: %s", exc)
+
+
+async def ensure_web_credentials(
+    db: AsyncSession, access: ProxyAccess, user: User,
+    settings: Settings | None = None,
+) -> bool:
+    """Create/refresh the per-user telemt account. Returns True if creds exist."""
+    settings = settings or get_settings()
+    if not webproxy_configured(settings):
+        return False
+    from app.services import telemt
+
+    if not access.web_username:
+        access.web_username = _web_username(user)
+    if not access.web_secret:
+        try:
+            access.web_secret = await telemt.create_user(
+                access.web_username, ends_at=access.ends_at, settings=settings
+            )
+        except Exception as exc:  # noqa: BLE001
+            # User may already exist in telemt (re-grant) — rotate instead.
+            try:
+                access.web_secret = await telemt.rotate_secret(access.web_username, settings)
+                await telemt.patch_user(access.web_username, ends_at=access.ends_at,
+                                        enabled=True, settings=settings)
+            except Exception as exc2:  # noqa: BLE001
+                log.error(
+                    "telemt creds failed for %s: create=%s rotate=%s",
+                    access.web_username, exc, exc2,
+                )
+                return False
+    else:
+        try:
+            await telemt.patch_user(access.web_username, ends_at=access.ends_at,
+                                    enabled=True, settings=settings)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("telemt patch_user failed for %s: %s", access.web_username, exc)
+    return bool(access.web_secret)
+
+
+async def disable_web_user(access: ProxyAccess, settings: Settings | None = None) -> None:
+    """Cut access in telemt immediately (auth fails, sessions die)."""
+    if not access.web_username:
+        return
+    settings = settings or get_settings()
+    from app.services import telemt
+
+    try:
+        await telemt.disable_user(access.web_username, settings)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("telemt disable_user failed for %s: %s", access.web_username, exc)
+
+
+async def fetch_web_stats(access: ProxyAccess | None, settings: Settings | None = None) -> dict | None:
+    """Per-user live stats from telemt: connections, unique IPs (≈devices), traffic."""
+    if not access or not access.web_username:
+        return None
+    settings = settings or get_settings()
+    if not webproxy_configured(settings):
+        return None
+    from app.services import telemt
+
+    try:
+        u = await telemt.get_user(access.web_username, settings)
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
+    if not u:
+        return None
+    return {
+        "connections": u.get("current_connections") or 0,
+        "unique_ips": u.get("active_unique_ips") or 0,
+        "traffic_bytes": u.get("total_octets") or 0,
+        "enabled": bool(u.get("enabled", True)),
     }
 
 
@@ -258,7 +385,7 @@ def serialize_proxy_access(
     settings = settings or get_settings()
     active = access.status == SubscriptionStatus.active and access.ends_at > _now()
     mode = proxy_mode(settings)
-    title = "SOCKS5 прокси" if mode == "socks5" else "MTProto прокси"
+    title = {"socks5": "SOCKS5 прокси", "mtproto": "MTProto прокси"}.get(mode, "WEB-прокси Telegram")
     data: dict = {
         "id": str(access.id),
         "status": access.status.value if active else (
@@ -271,7 +398,9 @@ def serialize_proxy_access(
         "mode": mode,
     }
     if include_credentials and active and proxy_configured(settings):
-        if mode == "socks5" and access.socks_username and access.socks_password:
+        if mode == "web" and access.web_secret:
+            data.update(build_webproxy_links(access.web_secret, settings))
+        elif mode == "socks5" and access.socks_username and access.socks_password:
             data.update(
                 build_socks_links(
                     username=access.socks_username,
@@ -312,7 +441,13 @@ async def grant_or_extend_proxy(
         access.updated_at = now
         if socks_configured():
             ensure_socks_credentials(access, user, rotate=was_inactive and bool(access.socks_password))
+        if webproxy_configured() and was_inactive:
+            # Old secret may be known to previous holder — rotate on re-grant.
+            access.web_secret = None
         await db.flush()
+        if webproxy_configured():
+            await ensure_web_credentials(db, access, user)
+            await _sync_web_profiles(db, get_settings())
         await sync_socks_users(db)
         return access
 
@@ -327,6 +462,9 @@ async def grant_or_extend_proxy(
         ensure_socks_credentials(access, user, rotate=True)
     db.add(access)
     await db.flush()
+    if webproxy_configured():
+        await ensure_web_credentials(db, access, user)
+        await _sync_web_profiles(db, get_settings())
     await sync_socks_users(db)
     return access
 
@@ -339,6 +477,8 @@ async def revoke_proxy_access(db: AsyncSession, *, user: User) -> ProxyAccess | 
     access.ends_at = _now()
     access.updated_at = _now()
     await db.flush()
+    await disable_web_user(access)
+    await _sync_web_profiles(db, get_settings())
     await sync_socks_users(db)
     return access
 
@@ -358,7 +498,7 @@ async def notify_proxy_ready(
     ends = access.ends_at
     ends_label = f"{ends.day:02d}.{ends.month:02d}.{ends.year}"
     mode = data.get("mode") or proxy_mode(settings)
-    tariff = "SOCKS5 прокси" if mode == "socks5" else "MTProto прокси"
+    tariff = {"socks5": "SOCKS5 прокси", "mtproto": "MTProto прокси"}.get(mode, "WEB-прокси Telegram")
     extra = ""
     if mode == "socks5":
         extra = (
@@ -391,10 +531,20 @@ async def expire_due_proxy_access(db: AsyncSession) -> int:
     for row in rows:
         row.status = SubscriptionStatus.expired
         row.updated_at = now
+        await disable_web_user(row)
     if rows:
         await db.flush()
+        await _sync_web_profiles(db, get_settings())
         await sync_socks_users(db)
     return len(rows)
+
+
+async def reconcile_web_users(db: AsyncSession) -> None:
+    """Periodic self-heal: telemt profile/user set = active ProxyAccess set."""
+    settings = get_settings()
+    if not webproxy_configured(settings):
+        return
+    await _sync_web_profiles(db, settings)
 
 
 async def count_active_proxy_users(db: AsyncSession) -> int:

@@ -579,3 +579,81 @@
 .vip-list-info { flex: 1; display: grid; }
 .vip-list-info small { color: #6b6a63; }
 .vip-list-gift { display: flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+
+/* ===== Тёмная тема ===== */
+html[data-theme="dark"] .website {
+  --site-paper: #171812;
+  --site-white: #22241c;
+  --site-ink: #eceade;
+  --site-muted: #9ba091;
+  --site-line: #3a3d31;
+  --site-green: #4da874;
+  color-scheme: dark;
+}
+html[data-theme="dark"] .website ::selection { background: #6e3421; }
+html[data-theme="dark"] .website .site-btn--dark:hover:not(:disabled),
+html[data-theme="dark"] .website .chat-send:hover:not(:disabled) { background: #cfcdc0; }
+html[data-theme="dark"] .website .site-btn--outline:hover:not(:disabled),
+html[data-theme="dark"] .website .admin-chip:hover:not(:disabled),
+html[data-theme="dark"] .website .balance-chip:hover,
+html[data-theme="dark"] .website .admin-thread-item:hover { background: #272a20; }
+html[data-theme="dark"] .website .header-nav a:hover, html[data-theme="dark"] .website .header-login:hover { color: #ff704e; }
+html[data-theme="dark"] .website .hero h1 span { color: #ff6a45; }
+html[data-theme="dark"] .website .art-caption, html[data-theme="dark"] .website .art-bottom { border-color: #eceade60; }
+html[data-theme="dark"] .website .art-stamp { border-color: #eceade; }
+html[data-theme="dark"] .website .route--bypass { background: #22291c; }
+html[data-theme="dark"] .website .route-line { border-top-color: #5c6154; }
+html[data-theme="dark"] .website .route-line::after { border-color: #5c6154; }
+html[data-theme="dark"] .website .pricing-section { background: #1c1e15; }
+html[data-theme="dark"] .website .price-calculator, html[data-theme="dark"] .website .proxy-banner { box-shadow: 6px 6px 0 #30332a; }
+html[data-theme="dark"] .website .discount-badge { background: #2c3a22; color: #a8c98b; }
+html[data-theme="dark"] .website .period-option[aria-pressed="true"] span { color: #565945; }
+html[data-theme="dark"] .website .site-stepper { background: #2c2f25; color: var(--site-ink); }
+html[data-theme="dark"] .website .site-stepper:hover:not(:disabled) { background: #3a3e30; }
+html[data-theme="dark"] .website .trial-note { border-color: #45493a; }
+html[data-theme="dark"] .website .auth-aside { background: #22291c; }
+html[data-theme="dark"] .website .site-input, html[data-theme="dark"] .website .admin-input, html[data-theme="dark"] .website .promo-input, html[data-theme="dark"] .website .admin-search { border-color: #44473c; }
+html[data-theme="dark"] .website .site-input::placeholder { color: #6d7163; }
+html[data-theme="dark"] .website .site-input:focus, html[data-theme="dark"] .website .admin-input:focus, html[data-theme="dark"] .website .promo-input:focus, html[data-theme="dark"] .website .admin-search:focus-within { outline-color: var(--site-ink); }
+html[data-theme="dark"] .website .site-alert { border-color: #6e3d2c; background: #2e1f17; color: #e8937a; }
+html[data-theme="dark"] .website .site-alert--success { border-color: #37512e; background: #1e2918; color: #93c584; }
+html[data-theme="dark"] .website .subscription-panel { background: #22291c; border-color: #3d4432; }
+html[data-theme="dark"] .website .site-badge { border-color: #47503b; }
+html[data-theme="dark"] .website .subscription-stats, html[data-theme="dark"] .website .subscription-stats > div { border-color: #3d4432; }
+html[data-theme="dark"] .website .device-icon { background: #2c2f25; }
+html[data-theme="dark"] .website .support-panel p { color: #8f9484; }
+html[data-theme="dark"] .website .payment-icon--success { background: #223020; }
+html[data-theme="dark"] .website .platform-tab:hover { background: #272a20; }
+html[data-theme="dark"] .website .guide-step-no { color: #ff704e; }
+html[data-theme="dark"] .website .legal-copy p { color: #b6bbaa; }
+html[data-theme="dark"] .website .admin-manage { background: #1e2018; }
+html[data-theme="dark"] .website .admin-chip--danger { color: #e8937a; border-color: #6e3d2c; }
+html[data-theme="dark"] .website .admin-chip--danger:hover:not(:disabled) { background: #2e1f17; border-color: #e8937a; }
+html[data-theme="dark"] .website .admin-device button:hover { color: #e8937a; }
+html[data-theme="dark"] .website .admin-badge { color: #ff8a63; }
+html[data-theme="dark"] .website .admin-flag { color: #e8937a; }
+html[data-theme="dark"] .website .admin-danger { border-top-color: #5c4034; }
+html[data-theme="dark"] .website .promo-note { color: #e8937a; }
+html[data-theme="dark"] .website .chat-error { color: #e8937a; }
+html[data-theme="dark"] .website .chat-fab { box-shadow: 0 6px 24px #00000088; }
+html[data-theme="dark"] .website .bonus-overlay, html[data-theme="dark"] .site-menu-overlay { background: #000000b3; }
+html[data-theme="dark"] .website .bonus-text { color: #b6bbaa; }
+html[data-theme="dark"] .website .bonus-icon--ok { color: #4da874; }
+html[data-theme="dark"] .website .bonus-icon--bad { color: #e8937a; }
+html[data-theme="dark"] .vip-bar { background: rgba(236, 234, 222, 0.1); }
+html[data-theme="dark"] .vip-bar-fill { background: #eceade; }
+html[data-theme="dark"] .vip-bar-legend { color: #9ba091; }
+html[data-theme="dark"] .vip-list li { border-color: rgba(236, 234, 222, 0.14); }
+html[data-theme="dark"] .vip-list li.is-reached { background: rgba(236, 234, 222, 0.05); }
+html[data-theme="dark"] .vip-list-mark { border-color: rgba(236, 234, 222, 0.25); }
+html[data-theme="dark"] .vip-list li.is-reached .vip-list-mark { background: #eceade; color: #171812; border-color: #eceade; }
+html[data-theme="dark"] .vip-list-info small { color: #9ba091; }
+
+/* Кнопка переключения темы */
+.theme-toggle { display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--site-line); border-radius: 50%; background: transparent; color: var(--site-ink); cursor: pointer; transition: border-color .18s, background .18s; }
+.theme-toggle:hover { border-color: var(--site-ink); background: rgba(128, 128, 112, 0.12); }
+
+/* Анимация развёртывания темы из кнопки */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 999999; }

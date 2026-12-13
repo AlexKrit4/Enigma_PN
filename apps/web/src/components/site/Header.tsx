@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ArrowUpRight, List, X } from "@phosphor-icons/react";
 import Brand from "./Brand";
+import ThemeToggle from "./ThemeToggle";
 import { formatRub, getToken, siteApi } from "@/lib/siteApi";
 
 export default function Header() {
@@ -44,6 +45,7 @@ export default function Header() {
           {authed && <Link href="/vip">VIP</Link>}
         </nav>
         <div className="header-actions">
+          <ThemeToggle />
           {!authed && <Link href="/login" className="header-login">Войти</Link>}
           <Link href={authed ? "/cabinet" : "/register"} className="site-btn site-btn--dark site-btn--small">
             <span className="header-cta-label">{authed ? "Личный кабинет" : "Попробовать бесплатно"}</span>
@@ -75,6 +77,7 @@ export default function Header() {
                     <Link href="/referrals" onClick={() => setMenuOpen(false)}>Баланс: {formatRub(balance)}</Link>
                   )}
                   <Link href={authed ? "/cabinet" : "/login"} onClick={() => setMenuOpen(false)}>{authed ? "Личный кабинет" : "Войти"}</Link>
+                  <div style={{ display: "flex", alignItems: "center", gap: 12 }}><ThemeToggle onToggled={() => setMenuOpen(false)} /><span style={{ fontSize: 15 }}>Тема</span></div>
                 </nav>
               </Dialog.Content>
             </Dialog.Portal>

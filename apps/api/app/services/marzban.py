@@ -120,6 +120,42 @@ class MarzbanClient:
             )
             resp.raise_for_status()
 
+    async def reset_user_usage(self, username: str) -> bool:
+        """Reset used-traffic counter in Marzban (POST /api/user/{username}/reset)."""
+        if self.settings.marzban_mock:
+            entry = self._mock_store.get(username)
+            if entry:
+                entry["used_traffic"] = 0
+            return True
+
+        token = await self._login()
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(
+                f"{self.settings.marzban_url.rstrip('/')}/api/user/{username}/reset",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code == 404:
+                return False
+            resp.raise_for_status()
+            return True
+
+    async def delete_user(self, username: str) -> bool:
+        """Remove the user from Marzban entirely (DELETE /api/user/{username})."""
+        if self.settings.marzban_mock:
+            self._mock_store.pop(username, None)
+            return True
+
+        token = await self._login()
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.delete(
+                f"{self.settings.marzban_url.rstrip('/')}/api/user/{username}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code == 404:
+                return True
+            resp.raise_for_status()
+            return True
+
     async def get_user(self, username: str) -> dict[str, Any] | None:
         if self.settings.marzban_mock:
             entry = self._mock_store.get(username)
@@ -145,6 +181,30 @@ class MarzbanClient:
                 return None
             resp.raise_for_status()
             return resp.json()
+
+    async def list_lifetime_traffic(self) -> dict[str, int]:
+        """username -> суммарный трафик за всё время (lifetime_used_traffic не обнуляется при reset)."""
+        if self.settings.marzban_mock:
+            return {u: int(e.get("used_traffic", 0)) for u, e in self._mock_store.items()}
+
+        token = await self._login()
+        out: dict[str, int] = {}
+        offset, limit = 0, 500
+        async with httpx.AsyncClient(timeout=60) as client:
+            while True:
+                resp = await client.get(
+                    f"{self.settings.marzban_url.rstrip('/')}/api/users",
+                    params={"offset": offset, "limit": limit},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                resp.raise_for_status()
+                users = resp.json().get("users") or []
+                for u in users:
+                    used = int(u.get("lifetime_used_traffic") or u.get("used_traffic") or 0)
+                    out[u["username"]] = used
+                if len(users) < limit:
+                    return out
+                offset += limit
 
     async def get_subscription_links(self, username: str) -> list[str]:
         data = await self.get_user(username)

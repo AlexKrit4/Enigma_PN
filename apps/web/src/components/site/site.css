@@ -658,3 +658,6 @@ html[data-theme="dark"] .vip-list-info small { color: #9ba091; }
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
 ::view-transition-old(root) { z-index: 1; }
 ::view-transition-new(root) { z-index: 999999; }
+
+/* На мобильных кнопка темы живёт в меню, в шапке скрыта */
+@media (max-width: 850px) { .website .header-actions > .theme-toggle { display: none; } }

@@ -38,7 +38,7 @@
 .website .site-btn--outline:hover:not(:disabled) { border-color: var(--site-ink); background: #eeeede; }
 .website .site-btn--small { min-height: 40px; padding: 9px 15px; font-size: 13px; }
 .website .site-btn--full { width: 100%; }
-.website .site-skip { position: fixed; top: -100px; left: 20px; z-index: 100; background: var(--site-ink); color: white; padding: 12px; }
+.website .site-skip { position: fixed; top: -100px; left: 20px; z-index: 100; background: var(--site-ink); color: var(--site-paper); padding: 12px; }
 .website .site-skip:focus { top: 12px; }
 .website .site-header { position: sticky; top: 0; z-index: 30; background: var(--site-paper); border-bottom: 1px solid var(--site-line); }
 .website .header-inner { height: 88px; display: flex; align-items: center; justify-content: space-between; gap: 24px; }
@@ -594,7 +594,7 @@ html[data-theme="dark"] .website ::selection { background: #6e3421; }
 html[data-theme="dark"] .website .site-btn--dark:hover:not(:disabled),
 html[data-theme="dark"] .website .chat-send:hover:not(:disabled) { background: #cfcdc0; }
 html[data-theme="dark"] .website .site-btn--outline:hover:not(:disabled),
-html[data-theme="dark"] .website .admin-chip:hover:not(:disabled),
+html[data-theme="dark"] .website .admin-chip:not(.is-on):hover:not(:disabled),
 html[data-theme="dark"] .website .balance-chip:hover,
 html[data-theme="dark"] .website .admin-thread-item:hover { background: #272a20; }
 html[data-theme="dark"] .website .header-nav a:hover, html[data-theme="dark"] .website .header-login:hover { color: #ff704e; }
@@ -640,6 +640,7 @@ html[data-theme="dark"] .website .bonus-overlay, html[data-theme="dark"] .site-m
 html[data-theme="dark"] .website .bonus-text { color: #b6bbaa; }
 html[data-theme="dark"] .website .bonus-icon--ok { color: #4da874; }
 html[data-theme="dark"] .website .bonus-icon--bad { color: #e8937a; }
+html[data-theme="dark"] .website .support-panel .site-btn:hover:not(:disabled) { background: var(--site-white); color: var(--site-ink); }
 html[data-theme="dark"] .vip-bar { background: rgba(236, 234, 222, 0.1); }
 html[data-theme="dark"] .vip-bar-fill { background: #eceade; }
 html[data-theme="dark"] .vip-bar-legend { color: #9ba091; }

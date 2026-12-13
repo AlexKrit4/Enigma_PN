@@ -13,8 +13,10 @@ export default function ThemeToggle({ onToggled }: { onToggled?: () => void }) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
 
   useEffect(() => {
-    const t = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-    setTheme(t);
+    const sync = () => setTheme(document.documentElement.dataset.theme === "dark" ? "dark" : "light");
+    sync();
+    window.addEventListener("enigma-theme-change", sync);
+    return () => window.removeEventListener("enigma-theme-change", sync);
   }, []);
 
   function toggle(e: React.MouseEvent<HTMLButtonElement>) {
@@ -26,7 +28,7 @@ export default function ThemeToggle({ onToggled }: { onToggled?: () => void }) {
     const apply = () => {
       applyTheme(next);
       localStorage.setItem(KEY, next);
-      setTheme(next);
+      window.dispatchEvent(new Event("enigma-theme-change"));
       onToggled?.();
     };
 

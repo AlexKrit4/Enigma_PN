@@ -295,9 +295,6 @@ async def site_register(
                     data={"secret": settings.turnstile_secret_key, "response": token},
                 )
             if not vr.json().get("success"):
-                await _record_denial(
-                    db, email, ip, "Не прошёл проверку Cloudflare «я не робот»"
-                )
                 raise HTTPException(status_code=403, detail="Проверка защиты от ботов не пройдена. Обновите страницу и попробуйте снова.")
         except HTTPException:
             raise
@@ -1350,7 +1347,7 @@ async def site_admin_registration_denials(
                 "(array_agg(d.reason ORDER BY d.created_at DESC))[1] AS reason, "
                 "(array_agg(d.ip ORDER BY d.created_at DESC))[1] AS ip, "
                 "EXISTS(SELECT 1 FROM registration_whitelist w WHERE w.email = d.email) AS whitelisted, "
-                "EXISTS(SELECT 1 FROM users u WHERE u.email = d.email) AS registered "
+                "EXISTS(SELECT 1 FROM users u WHERE u.email = d.email AND u.email_verified) AS registered "
                 "FROM registration_denials d GROUP BY d.email "
                 "ORDER BY last_at DESC LIMIT 300"
             )

@@ -671,6 +671,25 @@ html[data-theme="dark"] .website .admin-chip--danger { color: #e8937a; border-co
 html[data-theme="dark"] .website .admin-chip--danger:hover:not(:disabled) { background: #2e1f17; border-color: #e8937a; }
 html[data-theme="dark"] .website .admin-device button:hover { color: #e8937a; }
 html[data-theme="dark"] .website .admin-badge { color: #ff8a63; }
+
+.website .admin-page-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.website .registration-denial-list { list-style: none; margin: 0; padding: 0; }
+.website .registration-denial-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--site-line);
+}
+.website .registration-denial-row:first-child { border-top: 1px solid var(--site-line); }
+.website .registration-denial-info { min-width: 0; flex: 1; }
+.website .registration-denial-email { display: block; overflow-wrap: anywhere; }
+.website .registration-denial-meta { margin-top: 4px; color: var(--site-muted); font-size: 11px; overflow-wrap: anywhere; }
+.website .registration-denial-reason { margin: 5px 0 0; color: var(--site-muted); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.website .registration-denial-action { flex: none; white-space: nowrap; }
+.website .registration-denial-action .admin-badge { display: inline-block; margin: 0; }
+.website .denial-empty { margin: 0; }
 html[data-theme="dark"] .website .admin-flag { color: #e8937a; }
 html[data-theme="dark"] .website .admin-danger { border-top-color: #5c4034; }
 html[data-theme="dark"] .website .promo-note { color: #e8937a; }

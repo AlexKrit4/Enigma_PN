@@ -480,9 +480,12 @@ export default function AdminPanel() {
           <div className="site-eyebrow">АДМИН-ПАНЕЛЬ</div>
           <h1>Управление сервисом.</h1>
         </div>
-        <Link href="/cabinet" className="site-btn site-btn--outline site-btn--small">
-          <ArrowLeft size={16} aria-hidden /> В кабинет
-        </Link>
+        <div className="admin-page-actions">
+          <Link href="/panel/denials" className="site-btn site-btn--outline site-btn--small">Отказы в регистрации</Link>
+          <Link href="/cabinet" className="site-btn site-btn--outline site-btn--small">
+            <ArrowLeft size={16} aria-hidden /> В кабинет
+          </Link>
+        </div>
       </div>
 
       {error && (
@@ -569,6 +572,7 @@ export default function AdminPanel() {
       <section className="site-panel">
         <div className="admin-section-head">
           <h2>Вайтлист регистрации{whitelist.length ? ` (${whitelist.length})` : ""}</h2>
+          <Link href="/panel/denials" className="admin-chip">Отказы</Link>
         </div>
         <p style={{ fontSize: 12, color: "var(--site-muted)", marginTop: 6 }}>
           Почты из этого списка не попадают под анти-фарм ограничения при регистрации.

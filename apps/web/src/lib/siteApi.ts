@@ -223,6 +223,16 @@ export type AdminBonus = {
   email_sent?: boolean;
 };
 
+export type AdminDenial = {
+  email: string;
+  attempts: number;
+  last_at: string | null;
+  reason: string;
+  ip: string | null;
+  whitelisted: boolean;
+  registered: boolean;
+};
+
 export type AdminPromo = {
   id: string;
   code: string;
@@ -437,6 +447,7 @@ export const siteApi = {
   adminBlockUser: (userId: string, blocked: boolean, reason?: string) =>
     request<{ ok: boolean; blocked: boolean; email_sent?: boolean }>(`/api/v1/site/admin/users/${userId}/block`, { method: "POST", body: JSON.stringify({ blocked, reason }) }),
   adminBlockReasons: () => request<{ reasons: { code: string; title: string; clause: string }[] }>("/api/v1/site/admin/block-reasons"),
+  adminDenials: () => request<{ items: AdminDenial[]; total: number }>("/api/v1/site/admin/registration-denials"),
   adminWhitelist: () => request<{ items: { id: string; email: string; note: string | null }[] }>("/api/v1/site/admin/whitelist"),
   adminWhitelistAdd: (email: string, note?: string) => request<{ ok: boolean }>("/api/v1/site/admin/whitelist", { method: "POST", body: JSON.stringify({ email, note }) }),
   adminWhitelistDelete: (id: string) => request<{ ok: boolean }>(`/api/v1/site/admin/whitelist/${id}`, { method: "DELETE" }),

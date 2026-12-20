@@ -29,6 +29,7 @@ from app.models.entities import (
     PromoCode,
     PromoRedemption,
     ProxyAccess,
+    RegistrationDenial,
     Subscription,
     SubscriptionDevice,
     SubscriptionStatus,
@@ -261,6 +262,18 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host[:45] if request.client else None
 
 
+async def _record_denial(db: AsyncSession, email: str, ip: str | None, reason: str) -> None:
+    try:
+        db.add(RegistrationDenial(email=email, ip=ip, reason=reason))
+        await db.commit()
+    except Exception as exc:
+        try:
+            await db.rollback()
+        except Exception as rollback_exc:
+            log.warning("registration_denial_rollback_failed", error=str(rollback_exc))
+        log.warning("registration_denial_record_failed", email=email, error=str(exc))
+
+
 @router.post("/register")
 async def site_register(
     body: SiteRegisterIn,
@@ -269,6 +282,7 @@ async def site_register(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     email = body.email.strip().lower()
+    ip = _client_ip(request)
 
     # Cloudflare Turnstile (active only when secret key is configured)
     if settings.turnstile_secret_key:
@@ -281,16 +295,19 @@ async def site_register(
                     data={"secret": settings.turnstile_secret_key, "response": token},
                 )
             if not vr.json().get("success"):
+                await _record_denial(
+                    db, email, ip, "Не прошёл проверку Cloudflare «я не робот»"
+                )
                 raise HTTPException(status_code=403, detail="Проверка защиты от ботов не пройдена. Обновите страницу и попробуйте снова.")
         except HTTPException:
             raise
         except Exception:
             log.warning("turnstile_verify_error")
 
-    ip = _client_ip(request)
     deny_reason = await registration_block_reason(db, email, ip)
     if deny_reason:
         log.info("registration_blocked", email=email, ip=ip)
+        await _record_denial(db, email, ip, deny_reason)
         raise HTTPException(
             status_code=403,
             detail=deny_reason + " Если вы считаете, что это ошибка, напишите нам на " + SUPPORT_EMAIL + ".",
@@ -319,7 +336,6 @@ async def site_register(
         user.referred_by_id = referrer.id
     user.password_hash = _hash_password(body.password)
     user.email_verified = False
-    ip = _client_ip(request)
     if ip:
         user.registration_ip = ip
         user.last_seen_ip = ip
@@ -1320,6 +1336,44 @@ async def site_admin_whitelist_list(
     from app.models.entities import RegistrationWhitelist
     rows = (await db.execute(select(RegistrationWhitelist).order_by(RegistrationWhitelist.created_at.desc()))).scalars().all()
     return {"items": [{"id": str(r.id), "email": r.email, "note": r.note, "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
+
+
+@router.get("/admin/registration-denials")
+async def site_admin_registration_denials(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    rows = (
+        await db.execute(
+            text(
+                "SELECT d.email, count(*) AS attempts, max(d.created_at) AS last_at, "
+                "(array_agg(d.reason ORDER BY d.created_at DESC))[1] AS reason, "
+                "(array_agg(d.ip ORDER BY d.created_at DESC))[1] AS ip, "
+                "EXISTS(SELECT 1 FROM registration_whitelist w WHERE w.email = d.email) AS whitelisted, "
+                "EXISTS(SELECT 1 FROM users u WHERE u.email = d.email) AS registered "
+                "FROM registration_denials d GROUP BY d.email "
+                "ORDER BY last_at DESC LIMIT 300"
+            )
+        )
+    ).all()
+    total = (
+        await db.execute(text("SELECT count(DISTINCT email) FROM registration_denials"))
+    ).scalar()
+    return {
+        "items": [
+            {
+                "email": row.email,
+                "attempts": int(row.attempts),
+                "last_at": row.last_at.isoformat() if row.last_at else None,
+                "reason": row.reason,
+                "ip": row.ip,
+                "whitelisted": row.whitelisted,
+                "registered": row.registered,
+            }
+            for row in rows
+        ],
+        "total": int(total or 0),
+    }
 
 
 @router.post("/admin/whitelist")

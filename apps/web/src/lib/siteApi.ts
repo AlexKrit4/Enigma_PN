@@ -63,6 +63,15 @@ export type Me = {
   subscription: Subscription | null;
   proxy: ProxyInfo | null;
   proxy_available?: boolean;
+  bonuses_available?: number;
+};
+
+export type MyBonus = {
+  code: string;
+  days: number;
+  created_at: string | null;
+  redeemed_at: string | null;
+  source: "vip" | "gift" | string;
 };
 
 export type ReferralRow = {
@@ -386,6 +395,7 @@ export const siteApi = {
     request<Order>("/api/v1/site/orders", { method: "POST", body: JSON.stringify({ months, extra_devices, promo: promo || undefined, use_balance: !!use_balance }) }),
   referrals: () => request<Referrals>("/api/v1/site/referrals"),
   vip: () => request<VipStatus>("/api/v1/site/vip"),
+  bonuses: () => request<{ available: number; items: MyBonus[] }>("/api/v1/site/bonuses"),
   promoCheck: (code: string) =>
     request<PromoInfo>("/api/v1/site/promo/check", { method: "POST", body: JSON.stringify({ code }) }),
   devicesQuote: (extra_devices: number) =>

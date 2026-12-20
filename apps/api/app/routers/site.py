@@ -200,6 +200,15 @@ async def _me_payload(db: AsyncSession, user: User, settings: Settings) -> dict:
     sub = await get_active_subscription(db, user.id)
     proxy_access = await get_proxy_access(db, user.id)
     proxy = serialize_proxy_access(proxy_access, settings)
+    bonuses_available = (
+        await db.execute(
+            text(
+                "SELECT count(*) FROM site_bonuses "
+                "WHERE user_id = :u AND redeemed_at IS NULL"
+            ),
+            {"u": user.id},
+        )
+    ).scalar()
     if proxy:
         proxy["stats"] = await fetch_web_stats(proxy_access, settings)
     return {
@@ -211,6 +220,7 @@ async def _me_payload(db: AsyncSession, user: User, settings: Settings) -> dict:
         "referral_code": user.referral_code,
             "is_blocked": bool(getattr(user, "is_blocked", False)),
         "ref_discount": await ref_discount_available(db, user),
+        "bonuses_available": int(bonuses_available or 0),
         "subscription": await serialize_subscription_with_devices(
             db, sub, settings, include_devices=True
         ),
@@ -1677,6 +1687,34 @@ _BONUS_SELECT = (
 @router.get("/vip")
 async def site_vip(user: User = Depends(get_site_user)) -> dict:
     return vip_status_payload(int(getattr(user, "vip_traffic_bytes", 0) or 0))
+
+
+@router.get("/bonuses")
+async def site_my_bonuses(
+    user: User = Depends(get_site_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    rows = (
+        await db.execute(
+            text(
+                "SELECT code, days, created_at, redeemed_at, created_by "
+                "FROM site_bonuses WHERE user_id = :u "
+                "ORDER BY (redeemed_at IS NULL) DESC, created_at DESC LIMIT 100"
+            ),
+            {"u": user.id},
+        )
+    ).all()
+    items = [
+        {
+            "code": row.code,
+            "days": row.days,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "redeemed_at": row.redeemed_at.isoformat() if row.redeemed_at else None,
+            "source": "vip" if row.created_by is None else "gift",
+        }
+        for row in rows
+    ]
+    return {"available": sum(row.redeemed_at is None for row in rows), "items": items}
 
 
 @router.get("/admin/bonuses")

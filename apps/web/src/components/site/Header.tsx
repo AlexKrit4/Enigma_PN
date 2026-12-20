@@ -11,6 +11,7 @@ import { formatRub, getToken, siteApi } from "@/lib/siteApi";
 export default function Header() {
   const [authed, setAuthed] = useState(false);
   const [balance, setBalance] = useState<string | null>(null);
+  const [bonusesAvailable, setBonusesAvailable] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => {
     const sync = () => {
@@ -18,17 +19,26 @@ export default function Header() {
       setAuthed(isAuthed);
       if (isAuthed) {
         siteApi.me()
-          .then((m) => setBalance(m.balance ?? "0"))
-          .catch(() => setBalance(null));
+          .then((m) => {
+            setBalance(m.balance ?? "0");
+            setBonusesAvailable(m.bonuses_available ?? 0);
+          })
+          .catch(() => {
+            setBalance(null);
+            setBonusesAvailable(0);
+          });
       } else {
         setBalance(null);
+        setBonusesAvailable(0);
       }
     };
     sync();
     window.addEventListener("enigma-auth", sync);
+    window.addEventListener("enigma-bonuses", sync);
     window.addEventListener("storage", sync);
     return () => {
       window.removeEventListener("enigma-auth", sync);
+      window.removeEventListener("enigma-bonuses", sync);
       window.removeEventListener("storage", sync);
     };
   }, []);
@@ -43,6 +53,9 @@ export default function Header() {
           <Link href="/#questions">Вопросы и ответы</Link>
           <Link href="/referrals">Реферальная система</Link>
           {authed && <Link href="/vip">VIP</Link>}
+          {authed && (
+            <Link href="/bonuses">Бонусы{bonusesAvailable > 0 && <span className="count-badge" aria-label={`${bonusesAvailable} новых`}>{bonusesAvailable}</span>}</Link>
+          )}
         </nav>
         <div className="header-actions">
           <ThemeToggle />
@@ -73,6 +86,11 @@ export default function Header() {
                   <Link href="/#questions" onClick={() => setMenuOpen(false)}>Вопросы и ответы</Link>
                   <Link href="/referrals" onClick={() => setMenuOpen(false)}>Реферальная система</Link>
                   {authed && <Link href="/vip" onClick={() => setMenuOpen(false)}>VIP-уровни</Link>}
+                  {authed && (
+                    <Link href="/bonuses" onClick={() => setMenuOpen(false)}>
+                      Бонусы{bonusesAvailable > 0 && <span className="count-badge" aria-label={`${bonusesAvailable} новых`}>{bonusesAvailable}</span>}
+                    </Link>
+                  )}
                   {authed && balance !== null && (
                     <Link href="/referrals" onClick={() => setMenuOpen(false)}>Баланс: {formatRub(balance)}</Link>
                   )}

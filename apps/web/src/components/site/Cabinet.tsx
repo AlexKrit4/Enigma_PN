@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowUpRight, Copy, Check, DeviceMobile, SignOut, ArrowRight, Plus, Minus, Headset } from "@phosphor-icons/react";
+import { ArrowUpRight, Copy, Check, DeviceMobile, SignOut, ArrowRight, Plus, Minus, Headset, Gift } from "@phosphor-icons/react";
 import PriceCalculator from "@/components/site/PriceCalculator";
 import BonusModal from "@/components/site/BonusModal";
 import { devicesLabel, formatDate, formatGbBytes, formatRub, getToken, monthsLabel, setToken, siteApi, type DevicesQuote, type Me, type Order, type Pricing } from "@/lib/siteApi";
@@ -60,6 +60,11 @@ export default function Cabinet() {
     const id = setInterval(load, 10000);
     return () => clearInterval(id);
   }, [params, load]);
+
+  useEffect(() => {
+    window.addEventListener("enigma-bonuses", load);
+    return () => window.removeEventListener("enigma-bonuses", load);
+  }, [load]);
 
   useEffect(() => {
     if (!me?.subscription || me.subscription.status !== "active") return;
@@ -148,6 +153,7 @@ export default function Cabinet() {
 
   const initialMonths = Number(params.get("months")) || 1;
   const initialDevices = Number(params.get("devices")) || undefined;
+  const bonusesAvailable = me.bonuses_available ?? 0;
 
   return (
     <div className="site-container">
@@ -162,6 +168,10 @@ export default function Cabinet() {
           <button onClick={logout} className="site-btn site-btn--outline site-btn--small">Выйти <SignOut size={16} aria-hidden /></button>
         </div>
       </div>
+      <Link href="/bonuses" className="site-btn site-btn--outline bonus-entry">
+        <Gift size={18} aria-hidden /> Бонусы
+        {bonusesAvailable > 0 && <span className="count-badge" aria-label={`${bonusesAvailable} новых`}>{bonusesAvailable}</span>}
+      </Link>
       {bonusCode && <BonusModal code={bonusCode} onRedeemed={load} onClose={() => router.replace("/cabinet")} />}
       {notice && <div className="site-alert site-alert--success" role="status">{notice}</div>}
       {error && <div className="site-alert" role="alert">{error}</div>}

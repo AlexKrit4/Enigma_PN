@@ -454,6 +454,7 @@
   .website .page-heading h1 { font-size: 36px; }
   .website .dashboard-top { gap: 12px; flex-wrap: wrap; }
   .website .dashboard-top > .site-btn { padding: 9px 10px; }
+  .website .bonus-entry { display: flex; width: 100%; justify-content: center; min-height: 48px; font-size: 15px; }
   .website .site-panel { padding: 22px 20px; }
   .website .subscription-heading h2 { font-size: 25px; }
   .website .subscription-stats > div { padding-inline: 12px; }
@@ -623,6 +624,45 @@ html[data-theme="dark"] .website .subscription-stats, html[data-theme="dark"] .w
 html[data-theme="dark"] .website .device-icon { background: #2c2f25; }
 html[data-theme="dark"] .website .support-panel p { color: #8f9484; }
 html[data-theme="dark"] .website .payment-icon--success { background: #223020; }
+
+.website .bonus-entry { position: relative; margin: 0 0 20px; }
+.website .count-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #e5322d;
+  color: #fff;
+  font: 700 12px/1 Inter, system-ui, sans-serif;
+}
+.website .bonus-entry .count-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  box-shadow: 0 0 0 2px var(--site-paper);
+}
+.website .header-nav .count-badge,
+.website .menu-links .count-badge { margin-left: 6px; }
+.website .bonus-back { display: inline-block; margin-top: 12px; color: var(--site-muted); font-size: 13px; }
+.website .bonus-list { list-style: none; margin: 0; padding: 0; }
+.website .bonus-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--site-line);
+}
+.website .bonus-row:first-child { border-top: 1px solid var(--site-line); }
+.website .bonus-row-info { display: grid; gap: 3px; min-width: 0; }
+.website .bonus-days { color: var(--site-ink); font-size: 22px; line-height: 1.2; }
+.website .bonus-meta { color: var(--site-muted); font-size: 12px; }
+.website .bonus-row-action { flex: 0 0 auto; white-space: nowrap; }
+.website .bonus-row-action .site-btn { white-space: nowrap; }
+.website .bonus-redeemed { display: inline-flex; align-items: center; gap: 5px; color: var(--site-muted); font-size: 13px; white-space: nowrap; }
+.website .bonus-empty { margin: 0; }
 html[data-theme="dark"] .website .platform-tab:hover { background: #272a20; }
 html[data-theme="dark"] .website .guide-step-no { color: #ff704e; }
 html[data-theme="dark"] .website .legal-copy p { color: #b6bbaa; }

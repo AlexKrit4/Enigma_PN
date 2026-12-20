@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { getToken, siteApi, type AdminDenial } from "@/lib/siteApi";
+import { getToken, pluralRu, siteApi, type AdminDenial } from "@/lib/siteApi";
 
 function formatDenialTime(iso: string | null): string {
   if (!iso) return "—";
@@ -106,7 +106,7 @@ export default function RegistrationDenials() {
                   <strong className="registration-denial-email">{item.email}</strong>
                   <div className="registration-denial-meta">
                     {formatDenialTime(item.last_at)} · {item.ip ?? "—"}
-                    {item.attempts > 1 && ` · ${item.attempts} попыток`}
+                    {item.attempts > 1 && ` · ${item.attempts} ${pluralRu(item.attempts, "попытка", "попытки", "попыток")}`}
                   </div>
                   <p className="registration-denial-reason">{item.reason}</p>
                 </div>

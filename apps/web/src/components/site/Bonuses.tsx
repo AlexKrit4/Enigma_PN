@@ -99,6 +99,7 @@ export default function Bonuses() {
                   <button
                     className="site-btn site-btn--orange site-btn--small"
                     type="button"
+                    disabled={redeeming !== null}
                     onClick={() => redeem(bonus)}
                   >
                     <Gift size={16} aria-hidden /> Забрать

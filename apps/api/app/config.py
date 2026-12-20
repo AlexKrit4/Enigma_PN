@@ -49,13 +49,25 @@ class Settings(BaseSettings):
     yoomoney_wallet: str = ""
     yoomoney_notification_secret: str = ""
 
+    # SMTP для писем с кодом подтверждения регистрации на сайте
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    smtp_starttls: bool = False
+
     trial_enabled: bool = True
     trial_duration_days: int = 1
-    trial_traffic_gb: int = 5
+    trial_traffic_gb: int = 3
     trial_device_limit: int = 1
     default_device_limit: int = 2
 
     happ_provider_id: str = ""
+
+    # Anti-fraud / Cloudflare Turnstile (empty secret = verification disabled)
+    turnstile_secret_key: str = ""
+    support_email: str = "support.enigmapn@gmail.com"
     happ_profile_title: str = "Enigma_PN"
 
     # SOCKS5 Telegram proxy — per-account username/password in ProxyAccess
@@ -76,6 +88,14 @@ class Settings(BaseSettings):
     mtproto_port: int = 853
     mtproto_secret: str = ""  # ee + key + hex(MTPROTO_FAKE_TLS_DOMAIN)
     mtproto_fake_tls_domain: str = "www.google.com"
+
+    # Telegram WEB-proxy (Telemt behind nginx TLS on :443, tg.bigwinzone.ru).
+    # Per-user dd secrets are provisioned through the Telemt Control API
+    # (same docker network); telemt_api_url is its base URL.
+    webproxy_enabled: bool = False
+    webproxy_host: str = "tg.bigwinzone.ru"
+    webproxy_secret: str = ""
+    telemt_api_url: str = "http://telemt:9091"
 
     # Telegram Mini App + casino (subscription days, unlimited traffic only)
     miniapp_url: str = "https://bigwinzone.ru/app"

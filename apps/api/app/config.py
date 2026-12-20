@@ -59,11 +59,15 @@ class Settings(BaseSettings):
 
     trial_enabled: bool = True
     trial_duration_days: int = 1
-    trial_traffic_gb: int = 5
+    trial_traffic_gb: int = 3
     trial_device_limit: int = 1
     default_device_limit: int = 2
 
     happ_provider_id: str = ""
+
+    # Anti-fraud / Cloudflare Turnstile (empty secret = verification disabled)
+    turnstile_secret_key: str = ""
+    support_email: str = "support.enigmapn@gmail.com"
     happ_profile_title: str = "Enigma_PN"
 
     # SOCKS5 Telegram proxy — per-account username/password in ProxyAccess

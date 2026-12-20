@@ -373,8 +373,8 @@ export const siteApi = {
   pricing: () => request<Pricing>("/api/v1/site/pricing", {}, false),
   quote: (months: number, extra_devices: number) =>
     request<Quote>("/api/v1/site/orders/quote", { method: "POST", body: JSON.stringify({ months, extra_devices }) }, false),
-  register: (email: string, password: string, ref_code?: string) =>
-    request<RegisterResult>("/api/v1/site/register", { method: "POST", body: JSON.stringify({ email, password, ref_code: ref_code || undefined }) }, false),
+  register: (email: string, password: string, ref_code?: string, turnstile_token?: string) =>
+    request<RegisterResult>("/api/v1/site/register", { method: "POST", body: JSON.stringify({ email, password, ref_code: ref_code || undefined, turnstile_token: turnstile_token || undefined }) }, false),
   login: (email: string, password: string) =>
     request<Session>("/api/v1/site/login", { method: "POST", body: JSON.stringify({ email, password }) }, false),
   verify: (email: string, code: string) =>
@@ -424,8 +424,12 @@ export const siteApi = {
     ),
   adminDeleteUser: (userId: string) =>
     request<{ ok: boolean; deleted: string }>(`/api/v1/site/admin/users/${userId}`, { method: "DELETE" }),
-  adminBlockUser: (userId: string, blocked: boolean) =>
-    request<{ ok: boolean; blocked: boolean }>(`/api/v1/site/admin/users/${userId}/block`, { method: "POST", body: JSON.stringify({ blocked }) }),
+  adminBlockUser: (userId: string, blocked: boolean, reason?: string) =>
+    request<{ ok: boolean; blocked: boolean; email_sent?: boolean }>(`/api/v1/site/admin/users/${userId}/block`, { method: "POST", body: JSON.stringify({ blocked, reason }) }),
+  adminBlockReasons: () => request<{ reasons: { code: string; title: string; clause: string }[] }>("/api/v1/site/admin/block-reasons"),
+  adminWhitelist: () => request<{ items: { id: string; email: string; note: string | null }[] }>("/api/v1/site/admin/whitelist"),
+  adminWhitelistAdd: (email: string, note?: string) => request<{ ok: boolean }>("/api/v1/site/admin/whitelist", { method: "POST", body: JSON.stringify({ email, note }) }),
+  adminWhitelistDelete: (id: string) => request<{ ok: boolean }>(`/api/v1/site/admin/whitelist/${id}`, { method: "DELETE" }),
   bonusInfo: (code: string) => request<BonusInfo>(`/api/v1/site/bonus/${encodeURIComponent(code)}`),
   bonusRedeem: (code: string) =>
     request<BonusInfo>(`/api/v1/site/bonus/${encodeURIComponent(code)}/redeem`, { method: "POST" }),

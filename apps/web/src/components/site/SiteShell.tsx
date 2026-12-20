@@ -14,6 +14,7 @@ import "./site.css";
 import Header from "./Header";
 import Footer from "./Footer";
 import SupportChat from "./SupportChat";
+import ThemeToggle from "./ThemeToggle";
 
 export default function SiteShell({ children }: { children: React.ReactNode }) {
   return (
@@ -23,6 +24,7 @@ export default function SiteShell({ children }: { children: React.ReactNode }) {
       {children}
       <Footer />
       <SupportChat />
+      <ThemeToggle />
     </div>
   );
 }

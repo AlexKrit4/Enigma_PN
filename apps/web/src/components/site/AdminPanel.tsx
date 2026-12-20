@@ -62,6 +62,15 @@ function fmtTime(iso?: string | null): string {
 }
 
 export default function AdminPanel() {
+  const [whitelist, setWhitelist] = useState<{ id: string; email: string; note: string | null }[]>([]);
+  const [whitelistEmail, setWhitelistEmail] = useState("");
+
+  useEffect(() => {
+    const t = getToken();
+    if (!t) return;
+    siteApi.adminWhitelist().then((r) => setWhitelist(r.items || [])).catch(() => {});
+  }, []);
+
   const router = useRouter();
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -559,6 +568,59 @@ export default function AdminPanel() {
 
       <section className="site-panel">
         <div className="admin-section-head">
+          <h2>Вайтлист регистрации{whitelist.length ? ` (${whitelist.length})` : ""}</h2>
+        </div>
+        <p style={{ fontSize: 12, color: "var(--site-muted)", marginTop: 6 }}>
+          Почты из этого списка не попадают под анти-фарм ограничения при регистрации.
+        </p>
+        <div className="admin-form-row admin-promo-form" style={{ marginTop: 12 }}>
+          <input
+            className="admin-input promo-wide"
+            style={{ minWidth: 220, flex: "1 1 220px" }}
+            type="email"
+            placeholder="email@example.com"
+            value={whitelistEmail}
+            onChange={(e) => setWhitelistEmail(e.target.value)}
+          />
+          <button
+            className="admin-chip"
+            disabled={!whitelistEmail.includes("@") || busy === "wl:add"}
+            onClick={async () => {
+              try {
+                await siteApi.adminWhitelistAdd(whitelistEmail.trim());
+                const r = await siteApi.adminWhitelist();
+                setWhitelist(r.items || []);
+                setWhitelistEmail("");
+              } catch { /* ignore */ }
+            }}
+          >
+            Добавить
+          </button>
+        </div>
+        {whitelist.length > 0 && (
+          <ul className="admin-promo-list">
+            {whitelist.map((w) => (
+              <li key={w.id}>
+                <span>{w.email}</span>
+                <button
+                  className="admin-chip admin-chip--danger"
+                  onClick={async () => {
+                    try {
+                      await siteApi.adminWhitelistDelete(w.id);
+                      setWhitelist((prev) => prev.filter((x) => x.id !== w.id));
+                    } catch { /* ignore */ }
+                  }}
+                >
+                  Удалить
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="site-panel">
+        <div className="admin-section-head">
           <h2>Бонусные ссылки{bonuses ? ` (${bonuses.length})` : ""}</h2>
           <button className="admin-chip" onClick={toggleBonuses}>
             {showBonuses ? "Скрыть" : "Открыть"}
@@ -972,6 +1034,17 @@ function UserManage({
   onRefresh: () => Promise<void>;
   onDeleted: (userId: string) => void;
 }) {
+  const [blockReasons, setBlockReasons] = useState<{ code: string; title: string; clause: string }[]>([{ code: "suspicious_activity", title: "Подозрительная активность", clause: "п. 4.1" }]);
+  const [blockReason, setBlockReason] = useState("suspicious_activity");
+  useEffect(() => {
+    siteApi.adminBlockReasons().then((r) => {
+      if (r.reasons?.length) {
+        setBlockReasons(r.reasons);
+        setBlockReason(r.reasons[0].code);
+      }
+    }).catch(() => {});
+  }, []);
+
   const [days, setDays] = useState("30");
   const [devices, setDevices] = useState("");
   const [copied, setCopied] = useState(false);
@@ -1256,15 +1329,28 @@ function UserManage({
       <div className="admin-danger">
         {confirming === `${u.id}:block` ? (
           <>
+            {!u.is_blocked && (
+              <select
+                className="admin-input"
+                style={{ width: "auto", minWidth: 240 }}
+                value={blockReason}
+                onChange={(e) => setBlockReason(e.target.value)}
+                title="Причина блокировки"
+              >
+                {blockReasons.map((r) => (
+                  <option key={r.code} value={r.code}>{r.title} ({r.clause})</option>
+                ))}
+              </select>
+            )}
             <button
               className="admin-chip admin-chip--danger"
               disabled={isBusy("block")}
               onClick={() => {
                 setConfirming(null);
                 onAction(u.id, "block", async () => {
-                  await siteApi.adminBlockUser(u.id, !u.is_blocked);
+                  await siteApi.adminBlockUser(u.id, !u.is_blocked, u.is_blocked ? undefined : blockReason);
                   return siteApi.adminUser(u.id);
-                }, u.is_blocked ? "Пользователь разблокирован." : "Пользователь заблокирован: сайт и VPN отключены.");
+                }, u.is_blocked ? "Пользователь разблокирован." : "Пользователь заблокирован: сайт и VPN отключены, письмо с причиной отправлено на почту.");
               }}
             >
               {u.is_blocked ? "Точно разблокировать?" : "Точно заблокировать? VPN тоже отключится"}

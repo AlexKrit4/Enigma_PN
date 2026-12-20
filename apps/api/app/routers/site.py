@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 import structlog
 
 from app.config import Settings, get_settings
+from app.services.antifraud import BLOCK_REASONS, SUPPORT_EMAIL, registration_block_reason
 from app.db import get_db
 from app.deps import create_access_token, get_current_user, require_admin
 from app.models.entities import (
@@ -93,7 +94,7 @@ from app.services.site_pricing import (
     quote_subscription,
     to_money,
 )
-from app.services.emailer import send_bonus_email, send_verification_code
+from app.services.emailer import send_block_email, send_bonus_email, send_verification_code
 from app.services.vip import vip_status_payload
 from app.services.yoomoney import YooMoneyProvider
 
@@ -258,6 +259,33 @@ async def site_register(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     email = body.email.strip().lower()
+
+    # Cloudflare Turnstile (active only when secret key is configured)
+    if settings.turnstile_secret_key:
+        token = getattr(body, "turnstile_token", None) or ""
+        import httpx as _httpx
+        try:
+            async with _httpx.AsyncClient(timeout=10) as _c:
+                vr = await _c.post(
+                    "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                    data={"secret": settings.turnstile_secret_key, "response": token},
+                )
+            if not vr.json().get("success"):
+                raise HTTPException(status_code=403, detail="Проверка защиты от ботов не пройдена. Обновите страницу и попробуйте снова.")
+        except HTTPException:
+            raise
+        except Exception:
+            log.warning("turnstile_verify_error")
+
+    ip = _client_ip(request)
+    deny_reason = await registration_block_reason(db, email, ip)
+    if deny_reason:
+        log.info("registration_blocked", email=email, ip=ip)
+        raise HTTPException(
+            status_code=403,
+            detail=deny_reason + " Если вы считаете, что это ошибка, напишите нам на " + SUPPORT_EMAIL + ".",
+        )
+
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if user and user.password_hash and user.email_verified:
@@ -320,7 +348,7 @@ async def site_verify(
             db,
             user,
             settings,
-            traffic_gb=None,
+            traffic_gb=-1,
             device_limit=SITE_BASE_DEVICES,
             duration_days=SITE_TRIAL_DAYS,
         )
@@ -1235,7 +1263,16 @@ async def site_admin_block_user(
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="Нельзя заблокировать самого себя")
     blocked = bool(body.get("blocked", True))
+    reason_code = (body.get("reason") or "").strip() or None
+    if blocked and reason_code and reason_code not in BLOCK_REASONS:
+        raise HTTPException(status_code=400, detail="Неизвестная причина блокировки")
     user.is_blocked = blocked
+    if blocked:
+        user.block_reason = reason_code
+        user.blocked_at = datetime.now(timezone.utc)
+    else:
+        user.block_reason = None
+        user.blocked_at = None
     subs = (
         await db.execute(select(Subscription).where(Subscription.user_id == user.id))
     ).scalars().all()
@@ -1250,7 +1287,63 @@ async def site_admin_block_user(
                 log.warning("admin_block_marzban_failed", username=sub.marzban_username, error=str(exc))
                 errors.append(sub.marzban_username)
     await db.commit()
-    return {"ok": True, "blocked": blocked, "marzban_errors": errors}
+    email_sent = False
+    if blocked and user.email:
+        reason = BLOCK_REASONS.get(reason_code or "suspicious_activity", BLOCK_REASONS["suspicious_activity"])
+        try:
+            email_sent = await send_block_email(user.email, reason["text"], reason["clause"], settings)
+        except Exception as exc:
+            log.warning("block_email_error", error=str(exc))
+    return {"ok": True, "blocked": blocked, "marzban_errors": errors, "email_sent": email_sent}
+
+
+@router.get("/admin/block-reasons")
+async def site_admin_block_reasons(_admin: User = Depends(require_admin)) -> dict:
+    return {"reasons": [{"code": c, "title": r["title"], "clause": r["clause"]} for c, r in BLOCK_REASONS.items()]}
+
+
+@router.get("/admin/whitelist")
+async def site_admin_whitelist_list(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.models.entities import RegistrationWhitelist
+    rows = (await db.execute(select(RegistrationWhitelist).order_by(RegistrationWhitelist.created_at.desc()))).scalars().all()
+    return {"items": [{"id": str(r.id), "email": r.email, "note": r.note, "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]}
+
+
+@router.post("/admin/whitelist")
+async def site_admin_whitelist_add(
+    body: dict = Body(...),
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.models.entities import RegistrationWhitelist
+    email = (body.get("email") or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="Некорректный email")
+    note = (body.get("note") or "").strip() or None
+    existing = (await db.execute(select(RegistrationWhitelist).where(RegistrationWhitelist.email == email))).scalar_one_or_none()
+    if existing:
+        return {"ok": True, "already": True}
+    db.add(RegistrationWhitelist(email=email, note=note))
+    await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/admin/whitelist/{entry_id}")
+async def site_admin_whitelist_delete(
+    entry_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    from app.models.entities import RegistrationWhitelist
+    row = await db.get(RegistrationWhitelist, entry_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Запись не найдена")
+    await db.delete(row)
+    await db.commit()
+    return {"ok": True}
 
 
 @router.delete("/admin/users/{user_id}")

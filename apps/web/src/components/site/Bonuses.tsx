@@ -44,7 +44,8 @@ export default function Bonuses() {
       setItems((current) => current?.map((item) => (
         item.code === bonus.code ? { ...item, redeemed_at: new Date().toISOString() } : item
       )) ?? null);
-      setSuccess(`Начислено +${result.days ?? bonus.days} дней. Подписка до ${formatDate(result.ends_at)}`);
+      const days = result.days ?? bonus.days;
+      setSuccess(`Начислено +${days} ${pluralRu(days, "день", "дня", "дней")}. Подписка до ${formatDate(result.ends_at)}`);
       window.dispatchEvent(new Event("enigma-bonuses"));
     } catch (e) {
       const message = e instanceof Error ? e.message : "Не удалось забрать бонус.";

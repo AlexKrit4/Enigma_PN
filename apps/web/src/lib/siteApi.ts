@@ -169,6 +169,7 @@ export type AdminSubDetail = {
     used_traffic_gb?: number;
     found?: boolean;
     error?: string;
+    youtube?: boolean;
   } | null;
 };
 
@@ -438,6 +439,10 @@ export const siteApi = {
     request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/grant-proxy`, { method: "POST", body: JSON.stringify({ days }) }),
   adminRevokeProxy: (userId: string) =>
     request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/revoke-proxy`, { method: "POST" }),
+  adminGrantYoutube: (userId: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/grant-youtube`, { method: "POST" }),
+  adminRevokeYoutube: (userId: string) =>
+    request<AdminUserDetail>(`/api/v1/site/admin/users/${userId}/revoke-youtube`, { method: "POST" }),
   adminConfirmOrder: (orderId: string) =>
     request<{ ok: boolean; order_status: string; created: boolean }>(
       `/api/v1/site/admin/orders/${orderId}/confirm`, { method: "POST" }

@@ -13,6 +13,8 @@ from app.config import Settings, get_settings
 
 log = structlog.get_logger(__name__)
 
+BASE_VLESS_INBOUNDS = ["VLESS TCP REALITY", "VLESS TCP REALITY 443"]
+
 
 @dataclass
 class ProvisionedClient:
@@ -61,7 +63,7 @@ class MarzbanClient:
         payload: dict[str, Any] = {
             "username": username,
             "proxies": {"vless": {"flow": "xtls-rprx-vision"}},
-            "inbounds": {"vless": ["VLESS TCP REALITY", "VLESS TCP REALITY 443"]},
+            "inbounds": {"vless": list(BASE_VLESS_INBOUNDS)},
             "expire": expire_ts,
             "data_limit": data_limit_bytes or 0,
             "data_limit_reset_strategy": "no_reset",
@@ -91,6 +93,7 @@ class MarzbanClient:
         expire_ts: int | None = None,
         status: str | None = None,
         data_limit_bytes: int | None = None,
+        inbounds: dict[str, list[str]] | None = None,
     ) -> None:
         if self.settings.marzban_mock:
             entry = self._mock_store.get(username)
@@ -102,6 +105,8 @@ class MarzbanClient:
                 entry["status"] = status
             if data_limit_bytes is not None:
                 entry["data_limit"] = data_limit_bytes
+            if inbounds is not None:
+                entry["inbounds"] = {key: list(value) for key, value in inbounds.items()}
             return
 
         token = await self._login()
@@ -112,6 +117,8 @@ class MarzbanClient:
             payload["status"] = status
         if data_limit_bytes is not None:
             payload["data_limit"] = data_limit_bytes
+        if inbounds is not None:
+            payload["inbounds"] = inbounds
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.put(
                 f"{self.settings.marzban_url.rstrip('/')}/api/user/{username}",
@@ -161,6 +168,7 @@ class MarzbanClient:
             entry = self._mock_store.get(username)
             if not entry:
                 return None
+            vless_inbounds = (entry.get("inbounds") or {}).get("vless")
             return {
                 "username": username,
                 "status": entry.get("status", "active"),
@@ -169,6 +177,11 @@ class MarzbanClient:
                 "used_traffic": entry.get("used_traffic", 0),
                 "online_at": entry.get("online_at"),
                 "links": list(entry.get("links", [])),
+                "inbounds": {
+                    "vless": list(
+                        BASE_VLESS_INBOUNDS if vless_inbounds is None else vless_inbounds
+                    )
+                },
             }
 
         token = await self._login()
@@ -261,6 +274,7 @@ class MarzbanClient:
             "data_limit": data_limit_bytes or 0,
             "links": [link],
             "used_traffic": 0,
+            "inbounds": {"vless": list(BASE_VLESS_INBOUNDS)},
         }
         self._mock_store[username] = raw
         log.info("marzban_mock_create", username=username, expire=expire_ts)
@@ -271,6 +285,39 @@ class MarzbanClient:
             links=[link],
             raw=raw,
         )
+
+
+def has_youtube(marzban_user: dict[str, Any] | None, tag: str) -> bool:
+    return tag in (
+        ((marzban_user or {}).get("inbounds") or {}).get("vless") or []
+    )
+
+
+async def set_youtube_access(
+    client: MarzbanClient,
+    username: str,
+    enabled: bool,
+    tag: str,
+) -> bool:
+    marzban_user = await client.get_user(username)
+    if marzban_user is None:
+        raise ValueError("Пользователь не найден в VPN-панели")
+
+    current_inbounds = (marzban_user.get("inbounds") or {}).get("vless")
+    vless_inbounds = list(
+        BASE_VLESS_INBOUNDS if current_inbounds is None else current_inbounds
+    )
+    changed = False
+    if enabled and tag not in vless_inbounds:
+        vless_inbounds.append(tag)
+        changed = True
+    elif not enabled and tag in vless_inbounds:
+        vless_inbounds = [inbound for inbound in vless_inbounds if inbound != tag]
+        changed = True
+
+    if changed:
+        await client.modify_user(username, inbounds={"vless": vless_inbounds})
+    return enabled
 
 
 def links_to_subscription_body(links: list[str]) -> str:

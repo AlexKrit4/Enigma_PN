@@ -1200,6 +1200,50 @@ function UserManage({
         </div>
 
         <div className="admin-manage-block">
+          <div className="admin-block-title">YouTube без рекламы</div>
+          {s?.vpn?.found ? (
+            <>
+              <div className="admin-kv">
+                <span>статус</span><b>{s.vpn.youtube ? "выдан" : "не выдан"}</b>
+              </div>
+              <div className="admin-quick">
+                {s.vpn.youtube ? (
+                  confirming === `${u.id}:yt` ? (
+                    <>
+                      <button
+                        className="admin-chip admin-chip--danger"
+                        disabled={isBusy("ytrevoke")}
+                        onClick={() => {
+                          setConfirming(null);
+                          onAction(u.id, "ytrevoke", () => siteApi.adminRevokeYoutube(u.id), "YouTube отозван");
+                        }}
+                      >
+                        Точно отозвать?
+                      </button>
+                      <button className="admin-chip" onClick={() => setConfirming(null)}>Отмена</button>
+                    </>
+                  ) : (
+                    <button className="admin-chip admin-chip--danger" onClick={() => setConfirming(`${u.id}:yt`)}>
+                      Отозвать
+                    </button>
+                  )
+                ) : (
+                  <button
+                    className="admin-chip"
+                    disabled={isBusy("ytgrant")}
+                    onClick={() => onAction(u.id, "ytgrant", () => siteApi.adminGrantYoutube(u.id), "YouTube выдан")}
+                  >
+                    Выдать
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <p className="site-panel-description">нет VPN-подписки</p>
+          )}
+        </div>
+
+        <div className="admin-manage-block">
           <div className="admin-block-title">Выдать / продлить</div>
           <div className="admin-quick">
             {[7, 30, 90, 365].map((d) => (

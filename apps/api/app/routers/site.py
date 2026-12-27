@@ -58,7 +58,7 @@ from app.services.balance import (
     referral_summary,
 )
 from app.services.devices import kick_device, list_devices, serialize_device
-from app.services.marzban import MarzbanClient
+from app.services.marzban import MarzbanClient, has_youtube, set_youtube_access
 from app.services.promo import (
     bonus_window,
     discounted_total,
@@ -993,6 +993,7 @@ async def _admin_user_detail(db: AsyncSession, user: User, settings: Settings) -
                     "status": data.get("status"),
                     "online_at": data.get("online_at"),
                     "used_traffic_gb": used_gb,
+                    "youtube": has_youtube(data, settings.youtube_inbound_tag),
                 }
                 try:
                     from decimal import Decimal as _Dec
@@ -1176,6 +1177,72 @@ async def site_admin_revoke_proxy(
         raise HTTPException(status_code=404, detail="Нет прокси-доступа")
     await db.commit()
     return await _admin_user_detail(db, user, settings)
+
+
+async def _admin_set_youtube_access(
+    user_id: UUID,
+    *,
+    enabled: bool,
+    request: Request,
+    db: AsyncSession,
+    settings: Settings,
+) -> dict:
+    user = await _admin_get_user(db, user_id)
+    sub = await get_active_subscription(db, user.id)
+    if not sub:
+        result = await db.execute(
+            select(Subscription)
+            .where(Subscription.user_id == user.id)
+            .order_by(Subscription.ends_at.desc())
+            .limit(1)
+        )
+        sub = result.scalar_one_or_none()
+    if not sub or not sub.marzban_username:
+        raise HTTPException(status_code=404, detail="Нет VPN-подписки")
+
+    try:
+        await set_youtube_access(
+            MarzbanClient(settings),
+            sub.marzban_username,
+            enabled,
+            settings.youtube_inbound_tag,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Не удалось обновить доступ в VPN-панели: {exc}",
+        ) from exc
+
+    await request.app.state.redis.delete(f"subcfg:{sub.sub_token}")
+    return await _admin_user_detail(db, user, settings)
+
+
+@router.post("/admin/users/{user_id}/grant-youtube")
+async def site_admin_grant_youtube(
+    user_id: UUID,
+    request: Request,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return await _admin_set_youtube_access(
+        user_id, enabled=True, request=request, db=db, settings=settings
+    )
+
+
+@router.post("/admin/users/{user_id}/revoke-youtube")
+async def site_admin_revoke_youtube(
+    user_id: UUID,
+    request: Request,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    return await _admin_set_youtube_access(
+        user_id, enabled=False, request=request, db=db, settings=settings
+    )
 
 
 @router.post("/admin/users/{user_id}/reset-traffic")

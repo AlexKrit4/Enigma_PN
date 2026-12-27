@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     marzban_password: str = ""
     marzban_subscription_prefix: str = "https://sub.bigwinzone.ru/s"
     marzban_mock: bool = True
+    youtube_inbound_tag: str = "VLESS YT"
 
     vpn_nodes: list[dict[str, Any]] = Field(
         default_factory=lambda: [{"id": "nl-1", "name": "🇳🇱 Netherlands", "weight": 100}]

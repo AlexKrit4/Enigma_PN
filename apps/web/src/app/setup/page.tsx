@@ -18,14 +18,15 @@ export default function SetupPage() {
           <aside className="guide-sidebar">
             <section className="site-panel subscription-panel">
               <h2>Какой сервер выбрать?</h2>
-              <div className="server-choice"><strong>01 / Finland</strong><p>Основное подключение. Подходит для большинства сетей.</p></div>
-              <div className="server-choice"><strong>02 / Обход</strong><p>Для сетей с белыми списками. Если Finland не подключается — выберите «Обход».</p></div>
+              <div className="server-choice"><strong>01 / Обход (Финляндия)</strong><p>Основное подключение. Начните с него.</p></div>
+              <div className="server-choice"><strong>02 / Обход (Германия)</strong><p>Если Финляндия не подключается или работает медленно.</p></div>
+              <div className="server-choice"><strong>03 / Обход (Польша)</strong><p>Запасной вариант.</p></div>
             </section>
             <section className="site-panel">
               <h2>Не подключается?</h2>
               <ul className="troubleshoot-list">
                 <li>Обновите подписку в Happ: потяните список вниз или нажмите «Обновить».</li>
-                <li>Переключитесь между Finland и «Обход».</li>
+                <li>Выберите другую страну: например, вместо «Обход (Финляндия)» — «Обход (Германия)».</li>
                 <li>Проверьте лимит устройств в кабинете — лишние можно отключить.</li>
                 <li>Напишите в поддержку — ссылка внизу страницы. Поможем.</li>
               </ul>

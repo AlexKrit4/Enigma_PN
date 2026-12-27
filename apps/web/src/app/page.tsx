@@ -32,19 +32,19 @@ export default function HomePage() {
         </div>
         <section className="site-container site-section">
           <div className="section-top">
-            <div><div className="site-eyebrow">НЕ ОДИН ПУТЬ, А ДВА</div><h2>В обычной сети.<br />И там, где сложнее.</h2></div>
-            <p>В одной подписке — основное подключение и отдельный маршрут для белых списков. Переключайтесь между ними прямо в Happ.</p>
+            <div><div className="site-eyebrow">ТРИ СТРАНЫ НА ВЫБОР</div><h2>В обычной сети.<br />И там, где сложнее.</h2></div>
+            <p>В подписке три подключения: Обход (Финляндия), Обход (Германия) и Обход (Польша). Переключайтесь между ними прямо в Happ.</p>
           </div>
           <div className="route-grid">
             <article className="route">
-              <div className="route-title"><h3>Обычное подключение</h3><span className="route-label">Finland</span></div>
+              <div className="route-title"><h3>Обычная сеть</h3><span className="route-label">Wi-Fi и LTE</span></div>
               <div className="route-path" aria-hidden="true"><div className="route-node"><DeviceMobile size={24} /></div><div className="route-line" /><div className="route-node route-node--accent"><ShieldCheck size={24} /></div><div className="route-line" /><div className="route-node"><GlobeHemisphereWest size={26} /></div></div>
-              <p>Для Wi-Fi и мобильного интернета без белых списков. Выберите сервер Finland и подключитесь.</p>
+              <p>Для Wi-Fi и мобильного интернета без ограничений. Выберите «Обход (Финляндия)» и подключитесь.</p>
             </article>
             <article className="route route--bypass">
-              <div className="route-title"><h3>Обход ограничений</h3><span className="route-label">Обход</span></div>
+              <div className="route-title"><h3>Белые списки</h3><span className="route-label">Обход</span></div>
               <div className="route-path" aria-hidden="true"><div className="route-node"><DeviceMobile size={24} /></div><div className="route-line" /><div className="route-node route-node--accent"><PlugsConnected size={24} /></div><div className="route-line" /><div className="route-node"><GlobeHemisphereWest size={26} /></div></div>
-              <p>Когда обычное соединение не устанавливается, переключитесь на «Обход». Он рассчитан на сети с белыми списками.</p>
+              <p>Все три подключения рассчитаны на сети с белыми списками. Если одна страна не подключается, выберите другую.</p>
             </article>
           </div>
           <p className="route-caveat"><Info size={16} aria-hidden /> Ограничения у провайдеров отличаются. Проверьте свою сеть в бесплатном пробном периоде.</p>

@@ -13,10 +13,10 @@ const FALLBACK: Pricing = {
   extra_device_price_per_month: 20,
   trial_days: 3,
   periods: [
-    { months: 1, price: 200, per_month: 200 },
-    { months: 3, price: 550, per_month: 183 },
-    { months: 6, price: 1050, per_month: 175 },
-    { months: 12, price: 2000, per_month: 167 },
+    { months: 1, price: 250, per_month: 250 },
+    { months: 3, price: 690, per_month: 230 },
+    { months: 6, price: 1300, per_month: 217 },
+    { months: 12, price: 2500, per_month: 208 },
   ],
 };
 

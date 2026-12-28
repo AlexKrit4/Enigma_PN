@@ -20,11 +20,26 @@ async def test_set_youtube_access_grant_is_idempotent() -> None:
         data_limit_bytes=None,
     )
 
-    assert (await client.get_user("youtube-grant"))["inbounds"]["vless"] == BASE_VLESS_INBOUNDS
+    assert (await client.get_user("youtube-grant"))["inbounds"]["vless"] == [
+        *BASE_VLESS_INBOUNDS,
+        "VLESS YT",
+    ]
     assert await set_youtube_access(client, "youtube-grant", True, "VLESS YT") is True
     assert await set_youtube_access(client, "youtube-grant", True, "VLESS YT") is True
     data = await client.get_user("youtube-grant")
     assert data["inbounds"]["vless"] == [*BASE_VLESS_INBOUNDS, "VLESS YT"]
+
+
+@pytest.mark.asyncio
+async def test_mock_created_user_has_youtube_inbound() -> None:
+    client = MarzbanClient(Settings(marzban_mock=True))
+    await client.create_user(
+        username="youtube-default",
+        expire_ts=2_000_000_000,
+        data_limit_bytes=None,
+    )
+
+    assert has_youtube(await client.get_user("youtube-default"), "VLESS YT")
 
 
 @pytest.mark.asyncio

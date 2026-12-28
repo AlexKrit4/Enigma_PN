@@ -64,7 +64,9 @@ class MarzbanClient:
         payload: dict[str, Any] = {
             "username": username,
             "proxies": {"vless": {"flow": "xtls-rprx-vision"}},
-            "inbounds": {"vless": list(BASE_VLESS_INBOUNDS)},
+            "inbounds": {
+                "vless": [*BASE_VLESS_INBOUNDS, self.settings.youtube_inbound_tag]
+            },
             "expire": expire_ts,
             "data_limit": data_limit_bytes or 0,
             "data_limit_reset_strategy": "no_reset",
@@ -302,7 +304,9 @@ class MarzbanClient:
             "data_limit": data_limit_bytes or 0,
             "links": [link],
             "used_traffic": 0,
-            "inbounds": {"vless": list(BASE_VLESS_INBOUNDS)},
+            "inbounds": {
+                "vless": [*BASE_VLESS_INBOUNDS, self.settings.youtube_inbound_tag]
+            },
         }
         self._mock_store[username] = raw
         log.info("marzban_mock_create", username=username, expire=expire_ts)

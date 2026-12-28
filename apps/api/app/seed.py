@@ -81,7 +81,7 @@ PLANS = [
         "duration_days": 30,
         "traffic_gb": None,
         "device_limit": 5,
-        "price_rub": "200.00",
+        "price_rub": "250.00",
         "sort_order": 100,
     },
 ]

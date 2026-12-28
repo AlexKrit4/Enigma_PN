@@ -21,6 +21,7 @@ export default function SetupPage() {
               <div className="server-choice"><strong>01 / Обход (Финляндия)</strong><p>Основное подключение. Начните с него.</p></div>
               <div className="server-choice"><strong>02 / Обход (Германия)</strong><p>Если Финляндия не подключается или работает медленно.</p></div>
               <div className="server-choice"><strong>03 / Обход (Польша)</strong><p>Запасной вариант.</p></div>
+              <div className="server-choice"><strong>04 / YouTube без рекламы</strong><p>Только для YouTube: без рекламы. Другие сайты через него не открываются.</p></div>
             </section>
             <section className="site-panel">
               <h2>Не подключается?</h2>

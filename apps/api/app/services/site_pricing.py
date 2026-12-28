@@ -15,7 +15,7 @@ SITE_MAX_DEVICES = 50
 SITE_TRIAL_DAYS = 3
 
 # months -> price in RUB for the base tariff (5 devices, unlimited traffic)
-SITE_PERIODS: dict[int, int] = {1: 200, 3: 550, 6: 1050, 12: 2000}
+SITE_PERIODS: dict[int, int] = {1: 250, 3: 690, 6: 1300, 12: 2500}
 
 # Separate product: shared Telegram WEB-proxy (tg://webproxy), unlimited traffic.
 PROXY_PLAN_NAME = "Прокси для Telegram"

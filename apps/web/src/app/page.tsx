@@ -27,13 +27,13 @@ export default function HomePage() {
         <div className="site-container facts">
           <div className="fact"><strong>05</strong><span>устройств <br />в одной подписке</span></div>
           <div className="fact"><strong>∞</strong><span>трафик <br />без ограничений</span></div>
-          <div className="fact"><strong>200 ₽</strong><span>стоимость <br />за один месяц</span></div>
+          <div className="fact"><strong>250 ₽</strong><span>стоимость <br />за один месяц</span></div>
           <div className="fact"><strong>03</strong><span>дня бесплатно <br />для знакомства</span></div>
         </div>
         <section className="site-container site-section">
           <div className="section-top">
             <div><div className="site-eyebrow">ТРИ СТРАНЫ НА ВЫБОР</div><h2>В обычной сети.<br />И там, где сложнее.</h2></div>
-            <p>В подписке три подключения: Обход (Финляндия), Обход (Германия) и Обход (Польша). Переключайтесь между ними прямо в Happ.</p>
+            <p>В подписке три подключения «Обход» (Финляндия, Германия, Польша) и отдельное подключение «YouTube без рекламы». Переключайтесь между ними прямо в Happ.</p>
           </div>
           <div className="route-grid">
             <article className="route">
@@ -57,6 +57,7 @@ export default function HomePage() {
               <p>Один тариф, всё включено. Выберите срок и количество устройств — итоговая цена сразу перед вами.</p>
               <ul className="included-list">
                 <li><Check size={18} aria-hidden /> Обход белых списков</li>
+                <li><Check size={18} aria-hidden /> YouTube без рекламы</li>
                 <li><Check size={18} aria-hidden /> 5 устройств и безлимитный трафик</li>
                 <li><Check size={18} aria-hidden /> Все доступные серверы</li>
                 <li><Check size={18} aria-hidden /> Дополнительное устройство — 20 ₽ / месяц</li>

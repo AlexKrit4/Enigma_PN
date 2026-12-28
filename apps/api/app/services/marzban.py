@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import structlog
@@ -194,6 +195,33 @@ class MarzbanClient:
                 return None
             resp.raise_for_status()
             return resp.json()
+
+    async def get_user_usage(self, username: str, start: datetime, end: datetime) -> int:
+        if self.settings.marzban_mock:
+            entry = self._mock_store.get(username)
+            return int((entry or {}).get("used_traffic") or 0)
+
+        token = await self._login()
+
+        def format_utc(value: datetime) -> str:
+            utc_value = (
+                value.replace(tzinfo=timezone.utc)
+                if value.tzinfo is None
+                else value.astimezone(timezone.utc)
+            )
+            return utc_value.strftime("%Y-%m-%dT%H:%M:%S")
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.get(
+                f"{self.settings.marzban_url.rstrip('/')}/api/user/{quote(username, safe='')}/usage",
+                params={"start": format_utc(start), "end": format_utc(end)},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            if resp.status_code == 404:
+                return 0
+            resp.raise_for_status()
+            usages = resp.json().get("usages") or []
+            return sum(int(usage.get("used_traffic") or 0) for usage in usages)
 
     async def list_lifetime_traffic(self) -> dict[str, int]:
         """username -> суммарный трафик за всё время (lifetime_used_traffic не обнуляется при reset)."""

@@ -17,6 +17,7 @@ log = structlog.get_logger(__name__)
 
 GIB = 1024**3
 TIB = 1024**4
+PERIOD_UNIT_BYTES = {"weekly": 5 * GIB, "monthly": 10 * GIB}
 
 # (порог в байтах, название, подарок в днях)
 RANKS: list[tuple[int, str, int]] = [
@@ -42,6 +43,19 @@ def rank_index(traffic_bytes: int) -> int:
     return idx
 
 
+def vip_bonus_percent(rank: int) -> int:
+    return max(0, rank - 1) * 10
+
+
+def period_bonus_hours(traffic_bytes: int, rank: int, kind: str) -> int:
+    if rank < 1 or traffic_bytes < GIB:
+        return 0
+    return max(
+        1,
+        traffic_bytes * (100 + vip_bonus_percent(rank)) // (PERIOD_UNIT_BYTES[kind] * 100),
+    )
+
+
 def _bonus_code() -> str:
     return "".join(choice(_BONUS_ALPHABET) for _ in range(10))
 
@@ -49,7 +63,15 @@ def _bonus_code() -> str:
 async def _grant_rank_gift(db: AsyncSession, user_id, days: int) -> str | None:
     for _ in range(5):
         code = _bonus_code()
-        exists = (await db.execute(text("SELECT 1 FROM site_bonuses WHERE code = :c"), {"c": code})).first()
+        exists = (
+            await db.execute(
+                text(
+                    "SELECT 1 FROM site_bonuses WHERE code = :c "
+                    "UNION ALL SELECT 1 FROM site_period_bonuses WHERE code = :c LIMIT 1"
+                ),
+                {"c": code},
+            )
+        ).first()
         if exists:
             continue
         await db.execute(

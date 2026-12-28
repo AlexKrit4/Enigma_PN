@@ -96,7 +96,7 @@ from app.services.site_pricing import (
     to_money,
 )
 from app.services.emailer import send_block_email, send_bonus_email, send_verification_code
-from app.services.vip import vip_status_payload
+from app.services.vip import RANKS, period_bonus_hours, vip_status_payload
 from app.services.yoomoney import YooMoneyProvider
 
 log = structlog.get_logger(__name__)
@@ -1779,6 +1779,10 @@ async def site_admin_support_reply(
 # ---------- Personal bonus links ----------
 _BONUS_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _BONUS_BLOCKED = "Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com"
+_PERIOD_BONUS_NOT_ELIGIBLE = (
+    "Для получения еженедельных и ежемесячных бонусов нужен уровень VIP Бронза "
+    "и хотя бы 1 ГБ использованного трафика за период."
+)
 
 
 def _bonus_code() -> str:
@@ -1863,7 +1867,15 @@ async def site_admin_bonus_create(
         raise HTTPException(status_code=404, detail="Аккаунт с такой почтой не найден")
     for _ in range(5):
         code = _bonus_code()
-        exists = (await db.execute(text("SELECT 1 FROM site_bonuses WHERE code = :c"), {"c": code})).first()
+        exists = (
+            await db.execute(
+                text(
+                    "SELECT 1 FROM site_bonuses WHERE code = :c "
+                    "UNION ALL SELECT 1 FROM site_period_bonuses WHERE code = :c LIMIT 1"
+                ),
+                {"c": code},
+            )
+        ).first()
         if not exists:
             break
     else:
@@ -1894,6 +1906,216 @@ async def site_admin_bonus_delete(
     return {"ok": True}
 
 
+_PERIOD_BONUS_SUMMARY = (
+    "SELECT b.id, b.code, b.kind, b.period_start, b.period_end, b.created_at, "
+    "COUNT(g.user_id) AS eligible_count, COALESCE(SUM(g.hours), 0) AS total_hours, "
+    "COUNT(g.redeemed_at) AS redeemed_count "
+    "FROM site_period_bonuses b "
+    "LEFT JOIN site_period_bonus_grants g ON g.bonus_id = b.id "
+)
+
+
+def _period_bonus_payload(row, settings: Settings) -> dict:
+    return {
+        "id": str(row.id),
+        "code": row.code,
+        "url": f"https://{settings.web_domain}/bonus/{row.code}",
+        "kind": row.kind,
+        "period_start": row.period_start.isoformat() if row.period_start else None,
+        "period_end": row.period_end.isoformat() if row.period_end else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "eligible_count": int(row.eligible_count),
+        "total_hours": int(row.total_hours),
+        "redeemed_count": int(row.redeemed_count),
+    }
+
+
+@router.post("/admin/period-bonuses")
+async def site_admin_period_bonus_create(
+    body: dict = Body(...),
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    kind = str(body.get("kind") or "")
+    if kind not in {"weekly", "monthly"}:
+        raise HTTPException(status_code=400, detail="Тип бонуса: weekly или monthly")
+
+    period_end = datetime.now(timezone.utc)
+    period_start = period_end - timedelta(days=7 if kind == "weekly" else 30)
+    users = (
+        await db.execute(
+            text(
+                "SELECT u.id, u.email, u.vip_rank, "
+                "array_agg(DISTINCT s.marzban_username) "
+                "FILTER (WHERE s.marzban_username IS NOT NULL) AS usernames "
+                "FROM users u JOIN subscriptions s ON s.user_id = u.id "
+                "WHERE u.email IS NOT NULL AND u.is_blocked = false AND u.vip_rank >= 1 "
+                "GROUP BY u.id, u.email, u.vip_rank"
+            )
+        )
+    ).all()
+    await db.commit()
+
+    marzban = MarzbanClient(settings)
+    grants: list[dict] = []
+    for row in users:
+        traffic_bytes = 0
+        for username in row.usernames or []:
+            try:
+                traffic_bytes += await marzban.get_user_usage(username, period_start, period_end)
+            except Exception as exc:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Не удалось получить статистику VPN: {exc}",
+                ) from exc
+        hours = period_bonus_hours(traffic_bytes, int(row.vip_rank), kind)
+        if hours > 0:
+            grants.append(
+                {
+                    "user_id": row.id,
+                    "traffic_bytes": traffic_bytes,
+                    "vip_rank": int(row.vip_rank),
+                    "hours": hours,
+                }
+            )
+
+    for _ in range(5):
+        code = _bonus_code()
+        exists = (
+            await db.execute(
+                text(
+                    "SELECT 1 FROM site_bonuses WHERE code = :c "
+                    "UNION ALL SELECT 1 FROM site_period_bonuses WHERE code = :c LIMIT 1"
+                ),
+                {"c": code},
+            )
+        ).first()
+        if not exists:
+            break
+    else:
+        raise HTTPException(status_code=500, detail="Не удалось сгенерировать код, попробуйте ещё раз")
+
+    bonus_id = uuid4()
+    await db.execute(
+        text(
+            "INSERT INTO site_period_bonuses "
+            "(id, code, kind, period_start, period_end, created_by) "
+            "VALUES (:id, :code, :kind, :period_start, :period_end, :created_by)"
+        ),
+        {
+            "id": bonus_id,
+            "code": code,
+            "kind": kind,
+            "period_start": period_start,
+            "period_end": period_end,
+            "created_by": admin.id,
+        },
+    )
+    if grants:
+        await db.execute(
+            text(
+                "INSERT INTO site_period_bonus_grants "
+                "(bonus_id, user_id, traffic_bytes, vip_rank, hours) "
+                "VALUES (:bonus_id, :user_id, :traffic_bytes, :vip_rank, :hours)"
+            ),
+            [{"bonus_id": bonus_id, **grant} for grant in grants],
+        )
+    await db.commit()
+    created = (
+        await db.execute(
+            text(
+                _PERIOD_BONUS_SUMMARY
+                + "WHERE b.id = :id "
+                + "GROUP BY b.id, b.code, b.kind, b.period_start, b.period_end, b.created_at"
+            ),
+            {"id": bonus_id},
+        )
+    ).one()
+    return _period_bonus_payload(created, settings)
+
+
+@router.get("/admin/period-bonuses")
+async def site_admin_period_bonuses(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[dict]:
+    rows = (
+        await db.execute(
+            text(
+                _PERIOD_BONUS_SUMMARY
+                + "GROUP BY b.id, b.code, b.kind, b.period_start, b.period_end, b.created_at "
+                + "ORDER BY b.created_at DESC"
+            )
+        )
+    ).all()
+    return [_period_bonus_payload(row, settings) for row in rows]
+
+
+@router.get("/admin/period-bonuses/{bonus_id}")
+async def site_admin_period_bonus_detail(
+    bonus_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    row = (
+        await db.execute(
+            text(
+                _PERIOD_BONUS_SUMMARY
+                + "WHERE b.id = :id "
+                + "GROUP BY b.id, b.code, b.kind, b.period_start, b.period_end, b.created_at"
+            ),
+            {"id": bonus_id},
+        )
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Бонус не найден")
+
+    grants = (
+        await db.execute(
+            text(
+                "SELECT u.email, g.traffic_bytes, g.vip_rank, g.hours, g.redeemed_at "
+                "FROM site_period_bonus_grants g JOIN users u ON u.id = g.user_id "
+                "WHERE g.bonus_id = :id ORDER BY g.hours DESC, g.traffic_bytes DESC, u.email"
+            ),
+            {"id": bonus_id},
+        )
+    ).all()
+    rank_names = [name for _threshold, name, _days in RANKS]
+    return {
+        **_period_bonus_payload(row, settings),
+        "grants": [
+            {
+                "email": grant.email,
+                "traffic_bytes": int(grant.traffic_bytes),
+                "vip_rank": int(grant.vip_rank),
+                "rank_name": (
+                    rank_names[int(grant.vip_rank) - 1]
+                    if 1 <= int(grant.vip_rank) <= len(rank_names)
+                    else "—"
+                ),
+                "hours": int(grant.hours),
+                "redeemed_at": grant.redeemed_at.isoformat() if grant.redeemed_at else None,
+            }
+            for grant in grants
+        ],
+    }
+
+
+@router.delete("/admin/period-bonuses/{bonus_id}")
+async def site_admin_period_bonus_delete(
+    bonus_id: UUID,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await db.execute(text("DELETE FROM site_period_bonuses WHERE id = :id"), {"id": bonus_id})
+    await db.commit()
+    return {"ok": True}
+
+
 def _valid_bonus_code(code: str) -> bool:
     return 4 <= len(code) <= 32 and all(ch in _BONUS_ALPHABET for ch in code)
 
@@ -1908,14 +2130,47 @@ async def site_bonus_info(
         raise HTTPException(status_code=403, detail=_BONUS_BLOCKED)
     if not _valid_bonus_code(code):
         return {"status": "invalid"}
-    row = (await db.execute(
-        text("SELECT days, redeemed_at, user_id FROM site_bonuses WHERE code = :c"), {"c": code}
-    )).first()
-    if not row or row.user_id != user.id:
+    row = (
+        await db.execute(
+            text(
+                "SELECT days, redeemed_at FROM site_bonuses "
+                "WHERE code = :c AND user_id = :u"
+            ),
+            {"c": code, "u": user.id},
+        )
+    ).first()
+    if row:
+        if row.redeemed_at:
+            return {"status": "redeemed", "days": row.days}
+        return {"status": "available", "days": row.days}
+
+    period_bonus = (
+        await db.execute(
+            text(
+                "SELECT b.kind, g.user_id, g.hours, g.redeemed_at "
+                "FROM site_period_bonuses b "
+                "LEFT JOIN site_period_bonus_grants g "
+                "ON g.bonus_id = b.id AND g.user_id = :u "
+                "WHERE b.code = :c"
+            ),
+            {"c": code, "u": user.id},
+        )
+    ).first()
+    if not period_bonus:
         return {"status": "invalid"}
-    if row.redeemed_at:
-        return {"status": "redeemed", "days": row.days}
-    return {"status": "available", "days": row.days}
+    if period_bonus.user_id is None:
+        return {"status": "not_eligible", "kind": period_bonus.kind}
+    if period_bonus.redeemed_at:
+        return {
+            "status": "redeemed",
+            "hours": int(period_bonus.hours),
+            "kind": period_bonus.kind,
+        }
+    return {
+        "status": "available",
+        "hours": int(period_bonus.hours),
+        "kind": period_bonus.kind,
+    }
 
 
 @router.post("/bonus/{code}/redeem")
@@ -1936,15 +2191,70 @@ async def site_bonus_redeem(
         ),
         {"c": code, "u": user.id},
     )).first()
-    if not row:
+    if row:
+        days = int(row[0])
+        try:
+            sub = await grant_subscription(db, user=user, days=days, settings=settings, notify=False)
+        except Exception as exc:
+            await db.rollback()
+            log.warning("site_bonus_redeem_failed", user_id=str(user.id), error=str(exc))
+            raise HTTPException(status_code=502, detail="Не удалось начислить бонус. Попробуйте ещё раз через минуту.") from exc
+        await db.commit()
+        return {"status": "redeemed", "days": days, "ends_at": sub.ends_at.isoformat() if sub.ends_at else None}
+
+    period_row = (
+        await db.execute(
+            text(
+                "UPDATE site_period_bonus_grants "
+                "SET redeemed_at = now() "
+                "WHERE bonus_id = (SELECT id FROM site_period_bonuses WHERE code = :c) "
+                "AND user_id = :u AND redeemed_at IS NULL "
+                "RETURNING hours"
+            ),
+            {"c": code, "u": user.id},
+        )
+    ).first()
+    if period_row:
+        hours = int(period_row.hours)
+        try:
+            sub = await grant_subscription(
+                db,
+                user=user,
+                days=0,
+                hours=hours,
+                settings=settings,
+                notify=False,
+            )
+        except Exception as exc:
+            await db.rollback()
+            log.warning("site_period_bonus_redeem_failed", user_id=str(user.id), error=str(exc))
+            raise HTTPException(status_code=502, detail="Не удалось начислить бонус. Попробуйте ещё раз через минуту.") from exc
+        await db.commit()
+        return {
+            "status": "redeemed",
+            "hours": hours,
+            "ends_at": sub.ends_at.isoformat() if sub.ends_at else None,
+        }
+
+    period_bonus = (
+        await db.execute(
+            text("SELECT id FROM site_period_bonuses WHERE code = :c"),
+            {"c": code},
+        )
+    ).first()
+    if not period_bonus:
         await db.rollback()
         raise HTTPException(status_code=410, detail="Бонус недействителен")
-    days = int(row[0])
-    try:
-        sub = await grant_subscription(db, user=user, days=days, settings=settings, notify=False)
-    except Exception as exc:
-        await db.rollback()
-        log.warning("site_bonus_redeem_failed", user_id=str(user.id), error=str(exc))
-        raise HTTPException(status_code=502, detail="Не удалось начислить бонус. Попробуйте ещё раз через минуту.") from exc
-    await db.commit()
-    return {"status": "redeemed", "days": days, "ends_at": sub.ends_at.isoformat() if sub.ends_at else None}
+    grant = (
+        await db.execute(
+            text(
+                "SELECT 1 FROM site_period_bonus_grants "
+                "WHERE bonus_id = :b AND user_id = :u"
+            ),
+            {"b": period_bonus.id, "u": user.id},
+        )
+    ).first()
+    await db.rollback()
+    if not grant:
+        raise HTTPException(status_code=403, detail=_PERIOD_BONUS_NOT_ELIGIBLE)
+    raise HTTPException(status_code=410, detail="Бонус недействителен")

@@ -212,7 +212,14 @@ export type PromoInfo = {
   label: string;
 };
 
-export type BonusInfo = { status: "available" | "redeemed" | "invalid"; days?: number; ends_at?: string | null };
+export type PeriodBonusKind = "weekly" | "monthly";
+export type BonusInfo = {
+  status: "available" | "redeemed" | "not_eligible" | "invalid";
+  days?: number;
+  hours?: number;
+  kind?: PeriodBonusKind;
+  ends_at?: string | null;
+};
 
 export type AdminBonus = {
   id: string;
@@ -222,6 +229,32 @@ export type AdminBonus = {
   created_at: string | null;
   redeemed_at: string | null;
   email_sent?: boolean;
+};
+
+export type AdminPeriodBonus = {
+  id: string;
+  code: string;
+  url: string;
+  kind: PeriodBonusKind;
+  period_start: string;
+  period_end: string;
+  created_at: string;
+  eligible_count: number;
+  total_hours: number;
+  redeemed_count: number;
+};
+
+export type AdminPeriodBonusGrant = {
+  email: string;
+  traffic_bytes: number;
+  vip_rank: number;
+  rank_name: string;
+  hours: number;
+  redeemed_at: string | null;
+};
+
+export type AdminPeriodBonusDetail = AdminPeriodBonus & {
+  grants: AdminPeriodBonusGrant[];
 };
 
 export type AdminDenial = {
@@ -464,6 +497,13 @@ export const siteApi = {
     request<AdminBonus>("/api/v1/site/admin/bonuses", { method: "POST", body: JSON.stringify(body) }),
   adminBonusDelete: (id: string) =>
     request<{ ok: boolean }>(`/api/v1/site/admin/bonuses/${id}`, { method: "DELETE" }),
+  adminPeriodBonuses: () => request<AdminPeriodBonus[]>("/api/v1/site/admin/period-bonuses"),
+  adminPeriodBonusCreate: (kind: PeriodBonusKind) =>
+    request<AdminPeriodBonus>("/api/v1/site/admin/period-bonuses", { method: "POST", body: JSON.stringify({ kind }) }),
+  adminPeriodBonus: (id: string) =>
+    request<AdminPeriodBonusDetail>(`/api/v1/site/admin/period-bonuses/${id}`),
+  adminPeriodBonusDelete: (id: string) =>
+    request<{ ok: boolean }>(`/api/v1/site/admin/period-bonuses/${id}`, { method: "DELETE" }),
   adminPromos: () => request<AdminPromo[]>("/api/v1/site/admin/promos"),
   adminPromoCreate: (body: AdminPromoBody) =>
     request<AdminPromo>("/api/v1/site/admin/promos", { method: "POST", body: JSON.stringify(body) }),

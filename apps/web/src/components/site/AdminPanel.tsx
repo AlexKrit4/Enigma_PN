@@ -21,11 +21,14 @@ import {
   siteApi,
   type AdminOverview,
   type AdminPayment,
+  type AdminPeriodBonus,
+  type AdminPeriodBonusDetail,
   type AdminPromo,
   type AdminThread,
   type AdminThreadView,
   type AdminUser,
   type AdminUserDetail,
+  type PeriodBonusKind,
 } from "@/lib/siteApi";
 
 type UserFilter = "all" | "active" | "expiring" | "none";
@@ -95,6 +98,12 @@ export default function AdminPanel() {
   const [bonusCreated, setBonusCreated] = useState<string | null>(null);
   const [bonusMail, setBonusMail] = useState<string | null>(null);
   const [bonusCopied, setBonusCopied] = useState<string | null>(null);
+  const [periodBonuses, setPeriodBonuses] = useState<AdminPeriodBonus[] | null>(null);
+  const [periodBonusDetails, setPeriodBonusDetails] = useState<Record<string, AdminPeriodBonusDetail>>({});
+  const [periodBonusExpanded, setPeriodBonusExpanded] = useState<string | null>(null);
+  const [periodBonusCreating, setPeriodBonusCreating] = useState<PeriodBonusKind | null>(null);
+  const [periodBonusLoading, setPeriodBonusLoading] = useState<string | null>(null);
+  const [periodBonusDeleting, setPeriodBonusDeleting] = useState<string | null>(null);
 
   const bonusUrl = (code: string) =>
     `${typeof window !== "undefined" ? window.location.origin : "https://bigwinzone.ru"}/bonus/${code}`;
@@ -107,11 +116,24 @@ export default function AdminPanel() {
     }
   }, []);
 
+  const loadPeriodBonuses = useCallback(async () => {
+    try {
+      setPeriodBonuses(await siteApi.adminPeriodBonuses());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось загрузить бонусы за активность.");
+    }
+  }, []);
+
   const toggleBonuses = useCallback(async () => {
     const next = !showBonuses;
     setShowBonuses(next);
-    if (next && bonuses === null) await loadBonuses();
-  }, [showBonuses, bonuses, loadBonuses]);
+    if (next) {
+      await Promise.all([
+        bonuses === null ? loadBonuses() : Promise.resolve(),
+        periodBonuses === null ? loadPeriodBonuses() : Promise.resolve(),
+      ]);
+    }
+  }, [showBonuses, bonuses, loadBonuses, periodBonuses, loadPeriodBonuses]);
 
   const createBonus = useCallback(async () => {
     setBonusBusy(true);
@@ -151,6 +173,61 @@ export default function AdminPanel() {
       setBonusCopied(url);
       setTimeout(() => setBonusCopied(null), 2000);
     });
+  }, []);
+
+  const createPeriodBonus = useCallback(async (kind: PeriodBonusKind) => {
+    const label = kind === "weekly" ? "еженедельную" : "ежемесячную";
+    if (!window.confirm(`Создать ${label} ссылку? Получатели и часы бонуса будут зафиксированы сейчас.`)) return;
+    setPeriodBonusCreating(kind);
+    setNotice(null);
+    setError(null);
+    try {
+      await siteApi.adminPeriodBonusCreate(kind);
+      setNotice(`Создана ${label} ссылка на бонус за активность.`);
+      await loadPeriodBonuses();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось создать бонус за активность.");
+    } finally {
+      setPeriodBonusCreating(null);
+    }
+  }, [loadPeriodBonuses]);
+
+  const togglePeriodBonus = useCallback(async (id: string) => {
+    if (periodBonusExpanded === id) {
+      setPeriodBonusExpanded(null);
+      return;
+    }
+    setPeriodBonusExpanded(id);
+    if (periodBonusDetails[id]) return;
+    setPeriodBonusLoading(id);
+    try {
+      const detail = await siteApi.adminPeriodBonus(id);
+      setPeriodBonusDetails((prev) => ({ ...prev, [id]: detail }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось загрузить получателей.");
+    } finally {
+      setPeriodBonusLoading(null);
+    }
+  }, [periodBonusExpanded, periodBonusDetails]);
+
+  const removePeriodBonus = useCallback(async (bonus: AdminPeriodBonus) => {
+    if (!window.confirm("Удалить ссылку и сохранённый список получателей?")) return;
+    setPeriodBonusDeleting(bonus.id);
+    setError(null);
+    try {
+      await siteApi.adminPeriodBonusDelete(bonus.id);
+      setPeriodBonuses((prev) => prev?.filter((item) => item.id !== bonus.id) ?? null);
+      setPeriodBonusDetails((prev) => {
+        const next = { ...prev };
+        delete next[bonus.id];
+        return next;
+      });
+      setPeriodBonusExpanded((prev) => (prev === bonus.id ? null : prev));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось удалить бонус.");
+    } finally {
+      setPeriodBonusDeleting(null);
+    }
   }, []);
   const [promoForm, setPromoForm] = useState({ code: "", kind: "percent", value: "10", max_uses: "", valid_days: "" });
   const [threads, setThreads] = useState<AdminThread[]>([]);
@@ -708,6 +785,104 @@ export default function AdminPanel() {
                 ))}
               </ul>
             )}
+            <div className="admin-manage-block" style={{ marginTop: 24 }}>
+              <div className="admin-block-title">Бонусы за активность</div>
+              <div className="admin-quick">
+                <button
+                  className="admin-chip"
+                  disabled={periodBonusCreating !== null}
+                  onClick={() => createPeriodBonus("weekly")}
+                >
+                  {periodBonusCreating === "weekly" ? "Создаю…" : "Создать еженедельный"}
+                </button>
+                <button
+                  className="admin-chip"
+                  disabled={periodBonusCreating !== null}
+                  onClick={() => createPeriodBonus("monthly")}
+                >
+                  {periodBonusCreating === "monthly" ? "Создаю…" : "Создать ежемесячный"}
+                </button>
+              </div>
+              {periodBonuses === null ? (
+                <p className="site-panel-description">Загружаю…</p>
+              ) : periodBonuses.length === 0 ? (
+                <p className="site-panel-description">Бонусов за активность пока нет.</p>
+              ) : (
+                <ul className="order-list">
+                  {periodBonuses.map((b) => {
+                    const detail = periodBonusDetails[b.id];
+                    const expandedPeriodBonus = periodBonusExpanded === b.id;
+                    return (
+                      <li key={b.id} style={{ flexWrap: "wrap" }}>
+                        <div className="order-info" style={{ minWidth: 0 }}>
+                          <strong>
+                            {b.kind === "weekly" ? "Еженедельный" : "Ежемесячный"} бонус
+                          </strong>
+                          <small>
+                            {formatDate(b.period_start)} — {formatDate(b.period_end)}
+                          </small>
+                          <small>
+                            {b.eligible_count} получателей · {b.total_hours} ч. · забрали {b.redeemed_count}
+                          </small>
+                        </div>
+                        <div className="admin-row-actions" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
+                          <button
+                            className="admin-chip"
+                            onClick={() => copyBonus(b.url)}
+                          >
+                            {bonusCopied === b.url ? "Скопировано" : "Копировать ссылку"}
+                          </button>
+                          <button className="admin-chip" onClick={() => togglePeriodBonus(b.id)}>
+                            {periodBonusLoading === b.id ? "Загружаю…" : expandedPeriodBonus ? "Скрыть" : "Получатели"}
+                          </button>
+                          <button
+                            className="admin-chip admin-chip--danger"
+                            disabled={periodBonusDeleting === b.id}
+                            onClick={() => removePeriodBonus(b)}
+                          >
+                            {periodBonusDeleting === b.id ? "Удаляю…" : "Удалить"}
+                          </button>
+                        </div>
+                        {expandedPeriodBonus && (
+                          <div style={{ flexBasis: "100%", minWidth: 0 }}>
+                            {periodBonusLoading === b.id ? (
+                              <p className="site-panel-description">Загружаю получателей…</p>
+                            ) : detail?.grants.length ? (
+                              <div style={{ overflowX: "auto" }}>
+                                <table style={{ width: "100%", tableLayout: "fixed", borderCollapse: "collapse", fontSize: 11 }}>
+                                  <thead>
+                                    <tr>
+                                      <th style={{ width: "38%", textAlign: "left" }}>Email</th>
+                                      <th style={{ width: "16%", textAlign: "left" }}>ГБ</th>
+                                      <th style={{ width: "20%", textAlign: "left" }}>VIP</th>
+                                      <th style={{ width: "12%", textAlign: "left" }}>Часы</th>
+                                      <th style={{ width: "14%", textAlign: "left" }}>Получен</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {detail.grants.map((grant) => (
+                                      <tr key={grant.email} style={{ borderTop: "1px solid var(--site-line)" }}>
+                                        <td style={{ padding: "7px 4px 7px 0", overflowWrap: "anywhere" }}>{grant.email}</td>
+                                        <td style={{ padding: "7px 4px" }}>{(grant.traffic_bytes / (1024 ** 3)).toFixed(1)}</td>
+                                        <td style={{ padding: "7px 4px", overflowWrap: "anywhere" }}>{grant.rank_name}</td>
+                                        <td style={{ padding: "7px 4px" }}>{grant.hours}</td>
+                                        <td style={{ padding: "7px 0 7px 4px" }}>{grant.redeemed_at ? "забрал" : "нет"}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : detail ? (
+                              <p className="site-panel-description">Нет получателей.</p>
+                            ) : null}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           </>
         )}
       </section>

@@ -535,6 +535,7 @@ async def grant_subscription(
     *,
     user: User,
     days: int,
+    hours: int = 0,
     traffic_gb: int | None = None,
     clear_traffic_limit: bool = False,
     device_limit: int | None = None,
@@ -547,8 +548,8 @@ async def grant_subscription(
     Reactivates disabled/expired rows that already have a Marzban user.
     """
     settings = settings or get_settings()
-    if days < 1:
-        raise ValueError("days must be >= 1")
+    if days * 24 + hours < 1:
+        raise ValueError("subscription duration must be at least one hour")
 
     active = await get_active_subscription(db, user.id)
     if not active:
@@ -568,7 +569,7 @@ async def grant_subscription(
             base = active.ends_at if active.ends_at > _now() else _now()
         else:
             base = active.ends_at if active.ends_at > _now() else _now()
-        active.ends_at = base + timedelta(days=days)
+        active.ends_at = base + timedelta(days=days, hours=hours)
         active.status = SubscriptionStatus.active
         if clear_traffic_limit or traffic_gb is not None:
             active.traffic_limit_gb = _resolve_traffic_limit_gb(
@@ -599,7 +600,7 @@ async def grant_subscription(
         user_id=user.id,
         status=SubscriptionStatus.active,
         starts_at=_now(),
-        ends_at=_now() + timedelta(days=days),
+        ends_at=_now() + timedelta(days=days, hours=hours),
         traffic_limit_gb=_resolve_traffic_limit_gb(
             traffic_gb=traffic_gb,
             clear_traffic_limit=clear_traffic_limit,

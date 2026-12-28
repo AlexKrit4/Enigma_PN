@@ -1,5 +1,6 @@
 from app.db import Base
 from app.models.entities import (
+    BalanceTransaction,
     CasinoSpin,
     Order,
     Payment,
@@ -7,8 +8,11 @@ from app.models.entities import (
     PromoCode,
     PromoRedemption,
     ProxyAccess,
+    RegistrationDenial,
     Subscription,
     SubscriptionDevice,
+    SupportMessage,
+    SupportThread,
     User,
     VpnNode,
 )
@@ -26,4 +30,8 @@ __all__ = [
     "PromoRedemption",
     "ProxyAccess",
     "CasinoSpin",
+    "BalanceTransaction",
+    "RegistrationDenial",
+    "SupportThread",
+    "SupportMessage",
 ]

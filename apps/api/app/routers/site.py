@@ -67,6 +67,12 @@ from app.services.promo import (
     resolve_checkout_promo,
     serialize_promo,
 )
+from app.services.period_bonus import (
+    BONUS_ALPHABET as _BONUS_ALPHABET,
+    PeriodBonusError,
+    bonus_code,
+    create_period_bonus,
+)
 from app.services.proxy import (
     fetch_web_stats,
     get_proxy_access,
@@ -97,7 +103,7 @@ from app.services.site_pricing import (
     to_money,
 )
 from app.services.emailer import send_block_email, send_bonus_email, send_verification_code
-from app.services.vip import RANKS, period_bonus_hours, vip_status_payload
+from app.services.vip import RANKS, vip_status_payload
 from app.services.yoomoney import YooMoneyProvider
 
 log = structlog.get_logger(__name__)
@@ -1789,16 +1795,11 @@ async def site_admin_support_reply(
 
 
 # ---------- Personal bonus links ----------
-_BONUS_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 _BONUS_BLOCKED = "Ваш аккаунт заблокирован. Напишите в поддержку: support.enigmapn@gmail.com"
 _PERIOD_BONUS_NOT_ELIGIBLE = (
     "Для получения еженедельных и ежемесячных бонусов нужен уровень VIP Бронза "
     "и хотя бы 1 ГБ использованного трафика за период."
 )
-
-
-def _bonus_code() -> str:
-    return "".join(secrets.choice(_BONUS_ALPHABET) for _ in range(10))
 
 
 def _bonus_payload(r) -> dict:
@@ -1878,7 +1879,7 @@ async def site_admin_bonus_create(
     if not user:
         raise HTTPException(status_code=404, detail="Аккаунт с такой почтой не найден")
     for _ in range(5):
-        code = _bonus_code()
+        code = bonus_code()
         exists = (
             await db.execute(
                 text(
@@ -1953,88 +1954,10 @@ async def site_admin_period_bonus_create(
     if kind not in {"weekly", "monthly"}:
         raise HTTPException(status_code=400, detail="Тип бонуса: weekly или monthly")
 
-    period_end = datetime.now(timezone.utc)
-    period_start = period_end - timedelta(days=7 if kind == "weekly" else 30)
-    users = (
-        await db.execute(
-            text(
-                "SELECT u.id, u.email, u.vip_rank, "
-                "array_agg(DISTINCT s.marzban_username) "
-                "FILTER (WHERE s.marzban_username IS NOT NULL) AS usernames "
-                "FROM users u JOIN subscriptions s ON s.user_id = u.id "
-                "WHERE u.email IS NOT NULL AND u.is_blocked = false AND u.vip_rank >= 1 "
-                "GROUP BY u.id, u.email, u.vip_rank"
-            )
-        )
-    ).all()
-    await db.commit()
-
-    marzban = MarzbanClient(settings)
-    grants: list[dict] = []
-    for row in users:
-        traffic_bytes = 0
-        for username in row.usernames or []:
-            try:
-                traffic_bytes += await marzban.get_user_usage(username, period_start, period_end)
-            except Exception as exc:
-                await db.rollback()
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Не удалось получить статистику VPN: {exc}",
-                ) from exc
-        hours = period_bonus_hours(traffic_bytes, int(row.vip_rank), kind)
-        if hours > 0:
-            grants.append(
-                {
-                    "user_id": row.id,
-                    "traffic_bytes": traffic_bytes,
-                    "vip_rank": int(row.vip_rank),
-                    "hours": hours,
-                }
-            )
-
-    for _ in range(5):
-        code = _bonus_code()
-        exists = (
-            await db.execute(
-                text(
-                    "SELECT 1 FROM site_bonuses WHERE code = :c "
-                    "UNION ALL SELECT 1 FROM site_period_bonuses WHERE code = :c LIMIT 1"
-                ),
-                {"c": code},
-            )
-        ).first()
-        if not exists:
-            break
-    else:
-        raise HTTPException(status_code=500, detail="Не удалось сгенерировать код, попробуйте ещё раз")
-
-    bonus_id = uuid4()
-    await db.execute(
-        text(
-            "INSERT INTO site_period_bonuses "
-            "(id, code, kind, period_start, period_end, created_by) "
-            "VALUES (:id, :code, :kind, :period_start, :period_end, :created_by)"
-        ),
-        {
-            "id": bonus_id,
-            "code": code,
-            "kind": kind,
-            "period_start": period_start,
-            "period_end": period_end,
-            "created_by": admin.id,
-        },
-    )
-    if grants:
-        await db.execute(
-            text(
-                "INSERT INTO site_period_bonus_grants "
-                "(bonus_id, user_id, traffic_bytes, vip_rank, hours) "
-                "VALUES (:bonus_id, :user_id, :traffic_bytes, :vip_rank, :hours)"
-            ),
-            [{"bonus_id": bonus_id, **grant} for grant in grants],
-        )
-    await db.commit()
+    try:
+        bonus_id = await create_period_bonus(db, settings, kind, admin.id)
+    except PeriodBonusError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     created = (
         await db.execute(
             text(

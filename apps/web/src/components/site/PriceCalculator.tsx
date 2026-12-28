@@ -76,7 +76,7 @@ export default function PriceCalculator({ mode = "landing", initialMonths = 1, i
     setPromoBusy(true);
     setPromoMsg(null);
     try {
-      const info = await siteApi.promoCheck(code, months);
+      const info = await siteApi.promoCheck(code);
       setPromo(info);
       setPromoMsg(info.label);
       setUseBalance(false);

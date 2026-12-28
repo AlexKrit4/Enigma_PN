@@ -22,6 +22,25 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def months_phrase(n: int) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return f"{n} месяц"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return f"{n} месяца"
+    return f"{n} месяцев"
+
+
+def check_promo_months(promo: PromoCode, months: int | None) -> None:
+    if (
+        promo.only_months is not None
+        and months is not None
+        and months != promo.only_months
+    ):
+        raise ValueError(
+            f"Промокод действует только при покупке на {months_phrase(promo.only_months)}"
+        )
+
+
 def normalize_code(code: str) -> str:
     return code.strip().upper()
 
@@ -29,10 +48,14 @@ def normalize_code(code: str) -> str:
 def promo_label(promo: PromoCode) -> str:
     """Human-readable effect shown right after the code is applied in cart."""
     if promo.kind == KIND_PERCENT:
-        return f"Скидка {promo.percent}% на заказ"
-    if promo.kind == KIND_DAYS:
-        return f"+{promo.days} дн. к подписке после оплаты"
-    return "Промокод применён"
+        label = f"Скидка {promo.percent}% на заказ"
+    elif promo.kind == KIND_DAYS:
+        label = f"+{promo.days} дн. к подписке после оплаты"
+    else:
+        label = "Промокод применён"
+    if promo.only_months is not None:
+        label += f" · только на {months_phrase(promo.only_months)}"
+    return label
 
 
 def discounted_total(total_rub: int, percent: int) -> int:
@@ -48,7 +71,7 @@ async def find_promo(db: AsyncSession, code: str) -> PromoCode | None:
 
 
 async def resolve_checkout_promo(
-    db: AsyncSession, user: User, code: str
+    db: AsyncSession, user: User, code: str, months: int | None = None
 ) -> PromoCode:
     """Validate a code for site checkout. Raises ValueError with a user-facing reason."""
     promo = await find_promo(db, code)
@@ -68,6 +91,7 @@ async def resolve_checkout_promo(
     )
     if redeemed.scalar_one_or_none():
         raise ValueError("Вы уже использовали этот промокод")
+    check_promo_months(promo, months)
     return promo
 
 
@@ -83,6 +107,7 @@ def serialize_promo(promo: PromoCode) -> dict:
         "kind": promo.kind,
         "percent": promo.percent,
         "days": promo.days,
+        "only_months": promo.only_months,
         "value": promo.percent if promo.kind == KIND_PERCENT else promo.days,
         "label": promo_label(promo),
         "is_active": bool(promo.is_active),

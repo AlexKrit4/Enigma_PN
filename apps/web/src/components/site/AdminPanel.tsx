@@ -229,7 +229,7 @@ export default function AdminPanel() {
       setPeriodBonusDeleting(null);
     }
   }, []);
-  const [promoForm, setPromoForm] = useState({ code: "", kind: "percent", value: "10", max_uses: "", valid_days: "" });
+  const [promoForm, setPromoForm] = useState({ code: "", kind: "percent", value: "10", max_uses: "", valid_days: "", only_months: "" });
   const [threads, setThreads] = useState<AdminThread[]>([]);
   const [threadView, setThreadView] = useState<AdminThreadView | null>(null);
   const [reply, setReply] = useState("");
@@ -428,9 +428,10 @@ export default function AdminPanel() {
         value: Number(promoForm.value),
         max_uses: promoForm.max_uses ? Number(promoForm.max_uses) : undefined,
         valid_days: promoForm.valid_days ? Number(promoForm.valid_days) : undefined,
+        only_months: promoForm.only_months ? Number(promoForm.only_months) : null,
       });
       setPromos((prev) => [created, ...(prev ?? [])]);
-      setPromoForm({ code: "", kind: promoForm.kind, value: "10", max_uses: "", valid_days: "" });
+      setPromoForm({ code: "", kind: promoForm.kind, value: "10", max_uses: "", valid_days: "", only_months: "" });
       setNotice(`Промокод ${created.code} создан — ${created.label}.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось создать промокод.");
@@ -934,6 +935,18 @@ export default function AdminPanel() {
                 onChange={(e) => setPromoForm((f) => ({ ...f, valid_days: e.target.value.replace(/[^0-9]/g, "").slice(0, 4) }))}
                 aria-label="Срок действия в днях"
               />
+              <select
+                className="admin-input promo-wide"
+                value={promoForm.only_months}
+                onChange={(e) => setPromoForm((f) => ({ ...f, only_months: e.target.value }))}
+                aria-label="Срок: любой / 1 мес / 3 мес / 6 мес / 12 мес"
+              >
+                <option value="">Срок: любой</option>
+                <option value="1">1 мес</option>
+                <option value="3">3 мес</option>
+                <option value="6">6 мес</option>
+                <option value="12">12 мес</option>
+              </select>
               <button
                 className="site-btn site-btn--orange site-btn--small"
                 disabled={promoBusy || !Number(promoForm.value)}

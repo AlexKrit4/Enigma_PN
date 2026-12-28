@@ -220,6 +220,7 @@ class SiteOrderIn(BaseModel):
 
 class SitePromoCheckIn(BaseModel):
     code: str = Field(min_length=2, max_length=64)
+    months: int | None = None
 
 
 class SiteAdminPromoIn(BaseModel):
@@ -228,6 +229,7 @@ class SiteAdminPromoIn(BaseModel):
     value: int = Field(gt=0, le=3650)
     max_uses: int | None = Field(default=None, ge=1)
     valid_days: int | None = Field(default=None, ge=1, le=3650)
+    only_months: int | None = None
     note: str | None = Field(default=None, max_length=255)
 
 

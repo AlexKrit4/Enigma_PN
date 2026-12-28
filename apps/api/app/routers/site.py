@@ -87,6 +87,7 @@ from app.services.provisioning import (
 )
 from app.services.site_pricing import (
     SITE_BASE_DEVICES,
+    SITE_PERIODS,
     SITE_PLAN_SLUG,
     SITE_TRIAL_DAYS,
     pricing_catalog,
@@ -465,7 +466,9 @@ async def site_promo_check(
 ) -> dict:
     """Validate a checkout promo and tell the user what it does."""
     try:
-        promo = await resolve_checkout_promo(db, user, body.code)
+        promo = await resolve_checkout_promo(
+            db, user, body.code, months=body.months
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
@@ -474,6 +477,7 @@ async def site_promo_check(
         "kind": promo.kind,
         "value": promo.percent if promo.kind == "percent" else promo.days,
         "label": promo_label(promo),
+        "only_months": promo.only_months,
     }
 
 
@@ -511,7 +515,9 @@ async def site_create_order(
     promo = None
     if body.promo:
         try:
-            promo = await resolve_checkout_promo(db, user, body.promo)
+            promo = await resolve_checkout_promo(
+                db, user, body.promo, months=body.months
+            )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -1567,6 +1573,11 @@ async def site_admin_create_promo(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a checkout promo: kind=percent (1..90) or kind=days (bonus days)."""
+    if body.only_months is not None and body.only_months not in SITE_PERIODS:
+        raise HTTPException(
+            status_code=400,
+            detail="Срок должен быть 1, 3, 6 или 12 месяцев",
+        )
     if body.kind == "percent" and not 1 <= body.value <= 90:
         raise HTTPException(status_code=400, detail="Скидка должна быть 1–90%")
     code = normalize_code(body.code or "") or secrets.token_hex(4).upper()
@@ -1583,6 +1594,7 @@ async def site_admin_create_promo(
         max_uses=body.max_uses,
         expires_at=bonus_window(body.valid_days),
         note=body.note,
+        only_months=body.only_months,
     )
     db.add(promo)
     await db.commit()

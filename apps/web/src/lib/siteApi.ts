@@ -210,6 +210,7 @@ export type PromoInfo = {
   kind: "percent" | "days" | string;
   value: number;
   label: string;
+  only_months?: number | null;
 };
 
 export type PeriodBonusKind = "weekly" | "monthly";
@@ -278,6 +279,7 @@ export type AdminPromo = {
   is_active: boolean;
   used_count: number;
   max_uses?: number | null;
+  only_months?: number | null;
   expires_at?: string | null;
   created_at?: string | null;
   note?: string | null;
@@ -289,6 +291,7 @@ export type AdminPromoBody = {
   value: number;
   max_uses?: number;
   valid_days?: number;
+  only_months?: number | null;
   note?: string;
 };
 
@@ -440,8 +443,8 @@ export const siteApi = {
   referrals: () => request<Referrals>("/api/v1/site/referrals"),
   vip: () => request<VipStatus>("/api/v1/site/vip"),
   bonuses: () => request<{ available: number; items: MyBonus[] }>("/api/v1/site/bonuses"),
-  promoCheck: (code: string) =>
-    request<PromoInfo>("/api/v1/site/promo/check", { method: "POST", body: JSON.stringify({ code }) }),
+  promoCheck: (code: string, months?: number) =>
+    request<PromoInfo>("/api/v1/site/promo/check", { method: "POST", body: JSON.stringify({ code, months }) }),
   devicesQuote: (extra_devices: number) =>
     request<DevicesQuote>("/api/v1/site/orders/devices/quote", { method: "POST", body: JSON.stringify({ extra_devices }) }),
   createDevicesOrder: (extra_devices: number) =>

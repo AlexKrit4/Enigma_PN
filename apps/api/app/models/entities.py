@@ -196,6 +196,7 @@ class PromoCode(Base):
     days: Mapped[int] = mapped_column(Integer, default=30)
     traffic_gb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     device_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    only_months: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
     used_count: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

@@ -51,9 +51,11 @@ export default function PriceCalculator({ mode = "landing", initialMonths = 1, i
   const extra = Math.max(0, devices - pricing.base_devices);
   const extraPrice = extra * months * pricing.extra_device_price_per_month;
   const baseTotal = period.price + extraPrice;
+  const promoMismatch = promo?.only_months != null && promo.only_months !== months;
+  const effectivePromo = promoMismatch ? null : promo;
   const promoDiscount =
-    promo?.kind === "percent"
-      ? baseTotal - Math.max(1, Math.round((baseTotal * (100 - promo.value)) / 100))
+    effectivePromo?.kind === "percent"
+      ? baseTotal - Math.max(1, Math.round((baseTotal * (100 - effectivePromo.value)) / 100))
       : 0;
   // Automatic referral -25% shows only when no promo code is applied.
   const refDiscountRub = !promo && refDiscount
@@ -74,7 +76,7 @@ export default function PriceCalculator({ mode = "landing", initialMonths = 1, i
     setPromoBusy(true);
     setPromoMsg(null);
     try {
-      const info = await siteApi.promoCheck(code);
+      const info = await siteApi.promoCheck(code, months);
       setPromo(info);
       setPromoMsg(info.label);
       setUseBalance(false);
@@ -153,8 +155,8 @@ export default function PriceCalculator({ mode = "landing", initialMonths = 1, i
         {promoDiscount > 0 && promo && (
           <div><span>Промокод {promo.code}</span><span>−{formatRub(promoDiscount)}</span></div>
         )}
-        {promo?.kind === "days" && (
-          <div><span>Бонус промокода</span><span>+{promo.value} дн. к подписке</span></div>
+        {effectivePromo?.kind === "days" && (
+          <div><span>Бонус промокода</span><span>+{effectivePromo.value} дн. к подписке</span></div>
         )}
         {refDiscountRub > 0 && (
           <div><span>Реферальная скидка −25%</span><span>−{formatRub(refDiscountRub)}</span></div>
@@ -196,8 +198,12 @@ export default function PriceCalculator({ mode = "landing", initialMonths = 1, i
           )}
         </div>
       )}
-      {mode === "cabinet" && promoMsg && !useBalance && (
-        <p className={`promo-note${promo ? " is-ok" : ""}`} role="status">{promoMsg}</p>
+      {mode === "cabinet" && (promoMismatch || promoMsg) && !useBalance && (
+        <p className={`promo-note${promo && !promoMismatch ? " is-ok" : ""}`} role="status">
+          {promoMismatch
+            ? `Промокод действует только при покупке на ${monthsLabel(promo.only_months!)}`
+            : promoMsg}
+        </p>
       )}
       {mode === "cabinet" && useBalance && (
         <p className="promo-note is-ok" role="status">
@@ -209,7 +215,7 @@ export default function PriceCalculator({ mode = "landing", initialMonths = 1, i
         <div><strong><NumberFlow value={total} locales="ru-RU" format={{ useGrouping: true }} suffix=" ₽" /></strong><small>{formatRub(perMonth)} / месяц</small></div>
       </div>
       {error && <p className="site-alert" role="alert">{error}</p>}
-      <button type="button" onClick={submit} disabled={busy} className="site-btn site-btn--orange site-btn--full">
+      <button type="button" onClick={submit} disabled={busy || promoMismatch} className="site-btn site-btn--orange site-btn--full">
         {busy ? "Секунду…" : submitLabel ?? (mode === "landing" ? "Оформить подписку" : "Перейти к оплате")}
         <ArrowRight size={18} aria-hidden />
       </button>
